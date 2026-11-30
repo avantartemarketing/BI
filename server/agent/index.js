@@ -12,8 +12,9 @@
  *   status {text}        what it is doing ("Reading the Warhol page")
  *   delta {text}         answer text as it is written
  *   reset {}             drop the text streamed so far (it was a preamble to more tool calls)
- *   chart {id, spec}     a chart to draw in the chat
- *   done {text, charts}  the whole answer
+ *   chart {id, spec}     a figure to draw in the chat: a chart, tiles or a table (`offered` marks one a skill
+ *                        drew from its evidence, shown only where the answer places its marker)
+ *   done {text, charts}  the whole answer, with the figures it shows
  *   error {error}        something went wrong; nothing more follows
  *
  * The key is ANTHROPIC_API_KEY from the environment and is never logged; nor
@@ -25,6 +26,7 @@ const { createTools, TOOL_DEFS, mask } = require("./tools");
 const { createPrompt } = require("./prompt");
 const { loadSkill } = require("./skills");
 const { createDiagnose } = require("./diagnose");
+const { diagnosisFigures } = require("./figures");
 
 const Anthropic = AnthropicSDK.default || AnthropicSDK;
 const MODEL = process.env.AGENT_MODEL || "claude-opus-5-5";
@@ -77,20 +79,28 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
     return lines.join(" ");
   }
 
+  /* the figures a skill drew, as the model is told of them: each by its marker, with what it shows */
+  const FIGURES_NOTE = "These figures are already drawn from the sheet, with its exact numbers. To show one, put its marker on a line of its own where it belongs in the answer; one you do not place is not shown. Do not copy a figure's numbers into a table of your own.";
+  function figureList(offered) {
+    if (!offered || !offered.length) return "";
+    return `<figures>\n${FIGURES_NOTE}\n${offered.map((f) => `${f.marker} ${f.name}: ${f.shows}`).join("\n")}\n</figures>`;
+  }
+
   /* What a skill puts in front of the model with the question: its method, and for a diagnosis the launch's
    * sheet, gathered here so the first thing the model does is read it. Returns the text and a line for the
    * chat's status. A sheet that cannot be read costs the head start, not the answer: the model is told to
    * gather it itself. */
-  function skillBrief(skill, rel, ctx) {
+  function skillBrief(skill, rel, ctx, offer) {
     const method = `<skill name="${skill.name}">\n${skill.body}\n</skill>`;
     if (skill.name !== "diagnose") return { text: method, status: "Thinking" };
     if (!rel) return { text: `${method}\nThe reader is not on a release's page: ask which launch they mean, or find it with list_releases if they named one, then call diagnose_release.`, status: "Thinking" };
     try {
-      const sheet = diag.diagnose({ id: rel, display: ctx.display === "channel" ? "channel" : undefined });
+      const { sheet, pace } = diag.evidence({ id: rel, display: ctx.display === "channel" ? "channel" : undefined });
       const earlier = sheet.comparison && Array.isArray(sheet.comparison.sameArtist) ? sheet.comparison.sameArtist.length : 0;
       const artist = (sheet.release && sheet.release.artist) || "the artist";
+      const figures = figureList(offer(rel, diagnosisFigures(sheet, pace)));
       return {
-        text: `${method}\n<diagnosis_sheet release="${rel}">\n${JSON.stringify(sheet)}\n</diagnosis_sheet>\nThe sheet above is this launch's, read just now: there is no need to call diagnose_release for it.`,
+        text: `${method}\n<diagnosis_sheet release="${rel}">\n${JSON.stringify(sheet)}\n</diagnosis_sheet>\nThe sheet above is this launch's, read just now: there is no need to call diagnose_release for it.${figures ? `\n${figures}` : ""}`,
         status: sheet.nothingYet ? "Reading the launch" : earlier ? `Comparing each stage with ${artist}'s earlier launches` : "Comparing each stage with similar past launches",
       };
     } catch (e) {
@@ -119,12 +129,12 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
       case "describe_table":
       case "query_table": return `Checking ${PLAIN[i.table] || "the data"}`;
       case "read_docs": return "Checking how the dashboard works this out";
-      case "make_chart": return "Drawing a chart";
+      case "make_chart": return i.type === "table" ? "Laying out a table" : i.type === "tiles" ? "Setting out the headline numbers" : "Drawing a chart";
       default: return "Working";
     }
   }
 
-  function runTool(name, input, charts, ctx) {
+  function runTool(name, input, charts, ctx, offer) {
     const i = input && typeof input === "object" ? input : {};
     // the reader's Direct display, unless the model asks for the other one
     const display = i.display === "channel" || i.display === "spread" ? i.display : ctx && ctx.display === "channel" ? "channel" : undefined;
@@ -134,7 +144,9 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
       case "diagnose_release": {
         // the sheet, with the method for reading it: a typed "what is going wrong" follows the same steps as the press
         const skill = loadSkill("diagnose");
-        return { method: skill ? skill.body : undefined, sheet: diag.diagnose({ id: i.id, display }) };
+        const { sheet, pace } = diag.evidence({ id: i.id, display });
+        const figures = offer ? offer(String(i.id || ""), diagnosisFigures(sheet, pace)) : [];
+        return { method: skill ? skill.body : undefined, sheet, ...(figures.length ? { figures, figuresNote: FIGURES_NOTE } : {}) };
       }
       case "describe_table": return tools.describeTable(i);
       case "query_table": return tools.queryTable(i);
@@ -186,8 +198,23 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
     let steps = 0;
 
     // a skill switched on for this question: its method (and what it gathers) rides with the page's context
+    /* Figures a skill drew from its evidence join the answer's charts as `offered`: the chat shows one only
+     * where the answer places its marker. A launch's figures are offered once a question, however often the
+     * model asks for its sheet. */
+    const offeredFor = new Map();
+    const offer = (key, figures) => {
+      if (offeredFor.has(key)) return offeredFor.get(key);
+      const out = figures.map((f) => {
+        const id = `chart-${charts.length + 1}`;
+        charts.push({ id, spec: f.spec, offered: true });
+        send("chart", charts[charts.length - 1]);
+        return { marker: `[[${id}]]`, name: f.key, shows: f.about };
+      });
+      offeredFor.set(key, out);
+      return out;
+    };
     const skill = typeof body.skill === "string" ? loadSkill(body.skill) : null;
-    const brief = skill ? skillBrief(skill, rel, ctx) : null;
+    const brief = skill ? skillBrief(skill, rel, ctx, offer) : null;
     if (brief) send("status", { text: brief.status });
     const messages = [...history, { role: "system", content: contextText(ctx, skill) + (brief ? `\n\n${brief.text}` : "") }];
     const system = [{ type: "text", text: systemText(), cache_control: { type: "ephemeral" } }];
@@ -243,7 +270,7 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
           send("status", { text: statusOf(call.name, call.input) });
           let content, isError = false;
           try {
-            content = JSON.stringify(runTool(call.name, call.input, charts, ctx));
+            content = JSON.stringify(runTool(call.name, call.input, charts, ctx, offer));
             if (call.name === "make_chart") send("chart", charts[charts.length - 1]);
           } catch (e) {
             content = `Error: ${mask(e.message)}`; isError = true;
@@ -254,8 +281,10 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
         messages.push({ role: "user", content: results });
       }
       if (!answer) answer = "I ran out of steps before I had an answer. Try a narrower question.";
-      send("done", { text: answer, charts });
-      log(200, `steps=${steps + 1} in=${usage.in} cache_read=${usage.cacheRead} cache_write=${usage.cacheWrite} out=${usage.out} ms=${Date.now() - started}${lean ? " lean" : ""}${skill ? ` skill=${skill.name}` : ""}`);
+      // an offered figure the answer did not place is left out; what the model drew itself always shows
+      const shown = charts.filter((c) => !c.offered || answer.includes(`[[${c.id}]]`)).map(({ id, spec }) => ({ id, spec }));
+      send("done", { text: answer, charts: shown });
+      log(200, `steps=${steps + 1} in=${usage.in} cache_read=${usage.cacheRead} cache_write=${usage.cacheWrite} out=${usage.out} ms=${Date.now() - started}${lean ? " lean" : ""}${skill ? ` skill=${skill.name}` : ""}${charts.length ? ` figures=${shown.length}/${charts.length}` : ""}`);
     } catch (e) {
       let error = "The agent could not answer. Try again.";
       if (e instanceof Anthropic.APIUserAbortError || ac.signal.aborted) error = open ? "That took too long - try a narrower question." : "cancelled";

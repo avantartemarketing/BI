@@ -63,13 +63,19 @@ Do not guess at causes the data cannot show (the creative, the news, collector m
 
 ## The answer
 
-This is the one kind of answer that runs longer than the usual few sentences: about 200 words and a table. The plain-English rules still hold: no field, table or tool names, everyday words, rounded numbers.
+This is the one kind of answer that runs longer than the usual few sentences: about 200 words of your own, and the figures. The plain-English rules still hold: no field, table or tool names, everyday words, rounded numbers.
 
-1. **The finding**, in one or two sentences: how the launch stands, and the stage that explains most of it.
-2. **Stage by stage**: a small table, a row per stage that has data, in funnel order. Columns: the stage; this launch; the yardstick, named in the header (the artist's earlier launch by name, or "similar past launches"); and a reading of a word or two. Eight rows at most.
-3. **Where it is going wrong**: two to four sentences on the weak stage, with the comparison that shows it and how much of the shortfall it carries.
-4. **Ruled out**: one line.
-5. **What to check or do next**: up to three concrete things, the most useful first.
+The figures come with the sheet, already drawn from its exact numbers: the list is under the sheet, each with a marker. Show a figure by putting its marker on a line of its own; one you do not place is not shown. A diagnosis is read first in its figures, so use one wherever it shows the point better than a sentence, and let the words say what the figure means, not repeat what it shows. Never copy a figure's numbers into a table of your own. If no figures came with the sheet, write the stage-by-stage part as a small table yourself: the stage, this launch, the yardstick named in the header, and a reading of a word or two.
+
+1. **The finding**, in one or two sentences with no heading above them: how the launch stands, and the stage that explains most of it. Under it, the `headline` figure.
+2. `### Stage by stage`: the `stages` figure, then a sentence or two reading it: what is fine, and where the launch first falls away. Its readings are the first pass on fixed thresholds; where your judgment differs, say so and why.
+3. `### Where it is going wrong`: two to four sentences on the weak stage, with the comparison that shows it and how much of the shortfall it carries. Illustrate it with the one or two figures that show it best:
+   - `earlier`, when the artist has earlier launches: the like-for-like table.
+   - a `pace_` figure, when the point is whether it is keeping pace: entries or signups for a problem with what visits turn into, visits for a problem of reach.
+   - `gap`, to size it, whenever the launch is clearly behind or ahead; `gap_by_channel` in its place when one channel carries it.
+   - `visits_by_channel`, `sold_per_visit`, `signups_by_channel`, `emails`, `works` or `ads`, only when the weak stage is theirs.
+4. `### Ruled out`: one line.
+5. `### What to check next`: up to three concrete things, numbered, the most useful first.
 6. A closing caveat only where it changes how far to trust the finding.
 
-Put a short bold label on each part, as above. No preamble, and nothing on what you looked up. End by offering the one follow-up most worth having.
+Four or five figures at most, each directly under the sentence it supports. No preamble, and nothing on what you looked up. End by offering the one follow-up most worth having.

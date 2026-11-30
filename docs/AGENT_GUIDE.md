@@ -8,7 +8,7 @@ into them. The server sends this file to the model with every question
 (`server/agent/prompt.js`), so keep it accurate when a card changes.
 
 The Agent reads; it never writes. It has no tool that touches targets, inputs, the layout,
-saved views or the data, and charts it draws live only in the chat.
+saved views or the data, and the figures it draws (charts, tiles, tables) live only in the chat.
 
 ---
 
@@ -167,9 +167,23 @@ The catalogue in the prompt lists each table's grain and columns. How they conne
   writing rules have the translations).
 - If the data cannot answer (a field is null, a table lacks the column, a release's page is
   not built), say so plainly rather than estimate.
-- Charts: a line for a series over days, columns or stacked columns to compare groups, a
-  horizontal bar for a ranking, a scatter for a relationship across releases. Label the unit
-  and dates in the subtitle and name the source in words ("Shopify orders").
+- Figures (`make_chart`), by what the reader must see. A trend over days: a line (an area
+  fills under it, and several areas stack). Amounts side by side: columns, stacked columns,
+  or horizontal bars for a ranking. Gained or lost against a plan: diverging bars, as the
+  Overview's gap card draws them. Two values a row: a dumbbell. A whole in its parts: a
+  split bar, never a pie. Steps people drop through: a funnel. A starting figure becoming
+  an ending one: a waterfall. Progress against targets: meters. A grid of values: a heat
+  grid. A relationship across releases: a scatter. A handful of headline numbers: tiles.
+  Several things on several numbers: a table, whose columns can draw a bar, a signed
+  change, a status pill or a small trend line; five or six columns read well, more scroll
+  sideways. Label the unit and dates in the subtitle and name the source in words
+  ("Shopify orders"). Every chart can be read as a table by the reader, so a value never
+  has to be repeated in the text to be found.
+- The chat shows an answer's Markdown as written: paragraphs, bold, lists (nested, numbered,
+  ticked), tables, ### headings, quotes, a callout (a quote block opening `[!NOTE]`,
+  `[!TIP]`, `[!WARNING]` or `[!CAUTION]`) and code. In a table, a cell that says only Ahead,
+  In line, Short, Well short or Not started is drawn as a coloured pill. Short answers stay
+  plain; the richer forms are for a long answer someone asked for, or a skill's shape.
 
 ## 7. Traps in the data
 
@@ -208,5 +222,16 @@ A skill is a written method for one kind of question, kept as a file under
   point, and the same artist's earlier launches by the same point (read from `funnel_daily`
   or `tl_funnel_daily`, cut at the same share of each campaign). A stage's `read` is a first
   pass on fixed thresholds, for you to weigh.
-- A diagnosis is the one kind of answer that runs past a few sentences: a finding, a small
-  table stage by stage, where it is going wrong, what was ruled out, and what to check next.
+- **The figures** (`server/agent/figures.js`) come with the sheet, drawn from its own
+  numbers before you have written a word: the launch's headline tiles, every stage beside
+  what was expected of it by now with its distance as a bar and its first-pass reading,
+  the launch beside the artist's earlier ones at the same point (then how each ended and
+  what differs), its pace day by day as a running total against them (or against the middle
+  of similar past launches when the artist has none), the gap split in units, and, for the
+  stage they belong to, the channels, the emails, the works and the ads. Each is listed
+  under the sheet with a marker; put the marker on a line of its own to show it. One you do
+  not place is never shown, so place what makes the point and leave the rest. Do not copy a
+  figure's numbers into a table of your own.
+- A diagnosis is the one kind of answer that runs past a few sentences: a finding with the
+  headline figure, the stages figure and what it shows, where it is going wrong with the
+  one or two figures that show it, what was ruled out, and what to check next.

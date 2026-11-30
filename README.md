@@ -1167,9 +1167,30 @@ reader's Direct display, so its figures match the screen), the tables under `dat
 paid by day and channel, orders by product, spend, social posts, email sends, the LE and TL
 panels, every launch day by day with the day of its campaign, the index), and the docs: `docs/AGENT_GUIDE.md` (how the dashboard is built, card by
 card) and `docs/METHODOLOGY.md` are always in front of it, the rest it reads by section. It
-can draw line, bar, stacked, horizontal-bar and scatter charts in the chat, with the
-dashboard's chart components (`AgentChart.jsx`). It cannot change anything: its seven tools
-(`server/agent/tools.js`) only read, and a chart lives only in the chat.
+cannot change anything: its seven tools (`server/agent/tools.js`) only read, and a figure
+lives only in the chat.
+
+**What an answer can carry.** The chat is a column for reading, about ninety characters a
+line (680px, 15px text), as a chat with Claude reads; the owner asked for the narrower
+measure and the fuller set of formats on 27 November 2026. An answer is Markdown, read into
+blocks by `agentMarkdown.mjs` and drawn by `agentText.jsx` as React elements, never as HTML:
+headings, lists inside lists, numbered and ticked lists, tables (figures to the right, a
+cell that is only a status word as a coloured pill, a Total row stressed, a press to copy
+it out), quotes, callouts, rules, code, and links that go only to the web
+(`node tests/agent_markdown.mjs`). A figure is drawn from a spec the server has checked
+(`server/agent/charts.js`): a line or stacked areas, columns side by side or stacked,
+horizontal bars for a ranking, diverging bars for a gap, a dumbbell, a whole split into
+parts (never a pie), a funnel, a waterfall, meters, a heat grid, a scatter, a row of
+headline tiles, and a table whose columns can draw a bar, a signed change, a status pill or
+a small trend line. They follow the dashboard's chart grammar and are built on its frame
+(`AgentChart.jsx` the card and its table view, `agentFigures.jsx` the forms on axes,
+`agentRows.jsx` the forms in rows with the tiles and tables, `agentFormat.mjs` the number
+formats, the status words and the colour order). Up to eight series can share a chart, so
+their colours start from the dashboard's indigo and orange and run on in an order chosen
+with a palette validator, so neighbours stay apart for colour-blind readers; green, amber
+and red are kept for status. No figure leans on colour alone: each has its key, a readout
+on hover, and a press that shows it as a table of its numbers, which can be copied out
+(`node tests/agent_figures.mjs`).
 
 **The Agent tab** is the chat about one launch, laid out as the home page is: the box in the
 middle of an empty page with three questions under it, then the conversation down the page
@@ -1193,14 +1214,23 @@ the launch's figure so far beside its plan by now, similar past launches by the 
 their campaigns, and the same artist's earlier launches by the same point, read from the
 launches' days (`funnel_daily`, docs/DATA_MODEL.md 6.1a) and cut at the same share of each
 campaign; then the shortfall split in units between visits and conversion, channel by
-channel. The answer is a finding, a small table stage by stage, where it is going wrong, what
-was ruled out and what to check next. A typed "what is going wrong here?" takes the same
-path: the model calls `diagnose_release`, which hands back the sheet with the method. The
-sheet is arithmetic and reading only, so `node tests/agent_skill.mjs` checks it, and the
-press's whole path against a stand-in for the Claude API, with no key.
+channel. The diagnosis is illustrated: from the same evidence the server draws its figures
+(`server/agent/figures.js`) before the model has written a word, with the sheet's exact
+numbers: the headline tiles, every stage beside what was expected of it by now (its distance
+as a bar, its first-pass reading as a pill), the launch beside the artist's earlier ones at
+the same point, its pace day by day as a running total against them, the gap split in units,
+and the channels, emails, works and ads for the stage they belong to. The model is told of
+each by name and places the ones that make its point with a marker in the answer; one it does
+not place is never shown, and it never has to copy a number into a table. The answer is a
+finding with the headline, the stages and what they show, where it is going wrong with the
+figures that show it, what was ruled out and what to check next. A typed "what is going
+wrong here?" takes the same path: the model calls `diagnose_release`, which hands back the
+sheet and its figures with the method. The sheet and the figures are arithmetic and reading
+only, so `node tests/agent_skill.mjs` checks them, and the press's whole path against a
+stand-in for the Claude API, with no key.
 
 The server (`server/agent/`) runs the tool loop through the Claude API with the key in
-`ANTHROPIC_API_KEY` and streams status lines, the answer and its charts back as server-sent
+`ANTHROPIC_API_KEY` and streams status lines, the answer and its figures back as server-sent
 events. Optional: `AGENT_MODEL` and `AGENT_EFFORT` (default medium) to change the model or how
 hard it thinks, `AGENT_HOURLY_LIMIT` (default 60 questions per person per hour). The docs and
 the tool definitions sit behind a prompt-cache breakpoint, so the follow-up calls in one

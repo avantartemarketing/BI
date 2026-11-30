@@ -10,8 +10,12 @@
  *   - the Diagnose press (skill "diagnose" on the request): the method and the
  *     sheet go to the model with the question, after the cached prompt, and
  *     the chat is told what is being compared;
+ *   - the figures the sheet draws (server/agent/figures.js): the launch's
+ *     headline, every stage beside what was expected, the earlier launch, the
+ *     pace day by day, the gap; offered to the model by marker, and only the
+ *     ones its answer places are shown;
  *   - a typed question: the model calls diagnose_release and gets the method
- *     back with the sheet;
+ *     back with the sheet and its figures;
  *   - nothing here writes.                         node tests/agent_skill.mjs */
 import assert from "node:assert";
 import fs from "node:fs";
@@ -27,12 +31,13 @@ const express = require("express");
 const { loadSkill, listSkills, parse } = require("../server/agent/skills.js");
 const { createTools, TOOL_DEFS } = require("../server/agent/tools.js");
 const { createDiagnose, reading, shareGone, shortName } = require("../server/agent/diagnose.js");
+const { diagnosisFigures } = require("../server/agent/figures.js");
 
 // ---- the skill on file
 const skill = loadSkill("diagnose");
 assert.ok(skill && skill.title === "Diagnose this release" && /going wrong/.test(skill.when), "the skill's header");
 assert.ok(/^# Diagnosing a launch/.test(skill.body) && !skill.body.startsWith("---"), "the method, without its header");
-for (const word of ["sameArtist", "reference", "Stage by stage", "Ruled out", "weak point"]) assert.ok(skill.body.includes(word), `the method names ${word}`);
+for (const word of ["sameArtist", "reference", "Stage by stage", "Ruled out", "weak point", "`headline`", "`stages`", "`earlier`", "`pace_`", "`gap`"]) assert.ok(skill.body.includes(word), `the method names ${word}`);
 assert.ok(!skill.body.includes(String.fromCharCode(0x2014)), "the method keeps to plain hyphens");
 assert.deepStrictEqual(listSkills().map((s) => s.name), ["diagnose"]);
 assert.strictEqual(loadSkill("../../etc/passwd"), null, "a skill is a name, never a path");
@@ -164,9 +169,63 @@ assert.throws(() => diagnose({ id: "no_such" }), /No release/);
   fs.rmSync(bare, { recursive: true, force: true });
 }
 
+// ---- the figures the sheet draws (server/agent/figures.js): its own numbers, and the pace from the launches' days
+const { evidence } = createDiagnose({ tools, readSnapshot });
+const gathered = evidence({ id: "new_le" });
+assert.deepStrictEqual(gathered.sheet, sheet, "the same sheet, with the pace beside it");
+// the pace: this launch's running totals to today, the earlier launch read at the same point of its own campaign
+assert.deepStrictEqual([gathered.pace.today, gathered.pace.days, gathered.pace.wholeCampaign], [2, [0, 1, 2, 3, 4, 5, 6, 7], false], "early in a campaign the days shown stop at a week");
+assert.deepStrictEqual(gathered.pace.self.visits, [1500, 1600, 1600, null, null, null, null, null], "nothing after today");
+assert.deepStrictEqual(gathered.pace.earlier[0].main, [55, 55, 70, 80, 80, 80, 80, 80], "its day 4 under this launch's day 2, as the sheet reads it");
+assert.strictEqual(gathered.pace.earlier[0].visits[2], visited.sameArtist[0].byThisPoint, "the figure and the sheet agree at today");
+assert.strictEqual(gathered.pace.ref, null, "two reference launches are too few for a middle half");
+const figs = diagnosisFigures(gathered.sheet, gathered.pace);
+const fig = (k) => figs.find((f) => f.key === k).spec;
+assert.deepStrictEqual(figs.map((f) => f.key), ["headline", "stages", "earlier", "pace_entries", "pace_visits", "pace_units", "gap", "gap_by_channel", "visits_by_channel", "sold_per_visit", "emails", "works"]);
+assert.ok(figs.every((f) => f.about && f.spec.title), "each with what it shows, for the model to choose by");
+assert.deepStrictEqual(fig("headline").items.map((t) => [t.label, t.value, t.delta, t.tone]), [["Sold or spoken for", 5, -27, "bad"], ["Planned by now", 32, undefined, undefined], ["Similar launches", 28, undefined, undefined], ["Heading for", 60, -40, undefined]]);
+assert.strictEqual(fig("headline").subtitle, "Day 2 of 20, 18 days left");
+// every stage beside what was expected: the sheet's figures as people say them, the distance as a fraction, the reading as a pill
+const rows = Object.fromEntries(fig("stages").rows.map((r) => [r[0], r.slice(1)]));
+assert.deepStrictEqual(Object.keys(rows), ["Emails delivered", "Emails opened", "Emails clicked", "Ad spend", "Visits", "Release page to a work", "Work page to entry", "Sold or spoken for"]);
+assert.deepStrictEqual(rows.Visits.slice(0, 2).concat(rows.Visits[3]), ["1,600", "1,960", { label: "Short", tone: "warn" }]);
+assert.ok(Math.abs(rows.Visits[2] - (1600 / 1960 - 1)) < 1e-9);
+assert.deepStrictEqual(rows["Ad spend"], ["€0", "€684", -1, { label: "Not started", tone: "none" }], "ads not yet on are not a weak stage");
+assert.deepStrictEqual(rows["Work page to entry"].slice(0, 2), ["0.3%", "1.4%"]);
+assert.deepStrictEqual(fig("stages").columns.map((c) => [c.name, c.as]), [["Stage", "text"], ["This launch", "text"], ["Expected by now", "text"], ["Against it", "diff"], ["Reading", "status"]]);
+// beside the artist's earlier launch: the same point, then how it ended and what differs
+assert.deepStrictEqual(fig("earlier").columns.map((c) => c.name), ["By this point", "This\u00a0launch", "Blue Work"]);
+assert.deepStrictEqual(fig("earlier").rows.slice(0, 5), [["Visits", "1,600", "4,300"], ["Release page to a work", "21%", "32%"], ["Work page to entry", "0.3%", "3%"], ["Entries", "2", "70"], ["Units paid", "4", "3"]]);
+assert.deepStrictEqual(fig("earlier").rows.filter((r) => !Array.isArray(r)), [{ section: "How each one ended" }, { section: "What differs" }]);
+assert.ok(fig("earlier").rows.some((r) => Array.isArray(r) && r[0] === "Units sold" && r[2] === "93 of 100"));
+assert.strictEqual(fig("earlier").highlight_column, 1);
+// the pace as a line: this launch, the earlier one named at its end, today marked
+assert.deepStrictEqual(fig("pace_entries").series.map((x) => [x.name, x.style, x.values[2]]), [["This launch", "actual", 2], ["Blue Work", "comparison", 70]]);
+assert.deepStrictEqual([fig("pace_entries").marks, fig("pace_entries").end_labels], [[{ i: 2, label: "Today" }], true]);
+assert.match(fig("pace_entries").subtitle, /the first 7 days of 20/);
+// where the gap comes from: the sheet's split, in plain words
+assert.deepStrictEqual([fig("gap").title, fig("gap").x, fig("gap").series[0].values, fig("gap").baseline], ["Where the 27 units behind come from", ["Visits (ads apart)", "What those visits turned into", "Ad spend against the plan", "What the ads returned"], [-2, -21, -4, 0], "Plan"]);
+assert.deepStrictEqual(fig("gap_by_channel").series[0].values, [-22.7, -0.5, -4], "ads as one figure");
+assert.deepStrictEqual(fig("sold_per_visit").rows[1].slice(3), [null, { label: "Too few to read", tone: "none" }], "no bar where there is too little to read");
+assert.deepStrictEqual(fig("emails").rows[1], ["Announcement (LE)", "25 Nov", 51300, 0.1092, 0.0131]);
+assert.ok(JSON.stringify(figs).length < 12000, "the figures stay small");
+// a launch with nothing to diagnose draws nothing; neither does a sheet nobody could read
+assert.deepStrictEqual(diagnosisFigures(evidence({ id: "soon_le" }).sheet, null), []);
+assert.deepStrictEqual(diagnosisFigures(null, null), []);
+// a sheet with no earlier launch and no days still draws what the page carries
+{
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "agent-skill-nodays-"));
+  fs.mkdirSync(path.join(bare, "data", "app"), { recursive: true });
+  fs.writeFileSync(path.join(bare, "data", "app", "index.json"), JSON.stringify({ releases: [] }));
+  const e2 = createDiagnose({ tools: createTools({ ROOT: bare, DATA: path.join(bare, "data", "app"), readSnapshot }), readSnapshot }).evidence({ id: "new_le" });
+  assert.strictEqual(e2.pace, null);
+  assert.deepStrictEqual(diagnosisFigures(e2.sheet, e2.pace).map((f) => f.key), ["headline", "stages", "gap", "gap_by_channel", "visits_by_channel", "sold_per_visit", "emails", "works"]);
+  fs.rmSync(bare, { recursive: true, force: true });
+}
+
 // ---- the tools the model sees: the diagnosis beside the six, none of them a writer
 assert.deepStrictEqual(TOOL_DEFS.map((x) => x.name), ["list_releases", "get_release", "diagnose_release", "describe_table", "query_table", "read_docs", "make_chart"]);
-for (const f of ["diagnose.js", "skills.js"]) {
+for (const f of ["diagnose.js", "skills.js", "figures.js", "charts.js"]) {
   assert.ok(!/writeFile|appendFile|unlink|rename|mkdir/.test(fs.readFileSync(path.join(ROOT, "server", "agent", f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")), `${f} only reads`);
 }
 
@@ -237,6 +296,23 @@ try {
   assert.ok(!/keep it short: the answer first/.test(brief), "the short-answer line gives way to the method's shape");
   assert.match(brief, /<skill name="diagnose">\n# Diagnosing a launch/);
   assert.deepStrictEqual(JSON.parse(/<diagnosis_sheet release="new_le">\n(.*)\n<\/diagnosis_sheet>/.exec(brief)[1]), sheet, "the sheet the model reads is the one above");
+  // the figures: drawn from the sheet before the model has said a word, offered to it by marker and by name
+  const offered = ev.filter(([e]) => e === "chart").map(([, d]) => d);
+  assert.deepStrictEqual(offered.map((c) => [c.id, c.offered, c.spec.type]).slice(0, 3), [["chart-1", true, "tiles"], ["chart-2", true, "table"], ["chart-3", true, "table"]]);
+  assert.strictEqual(offered.length, 12);
+  assert.match(brief, /<figures>\nThese figures are already drawn from the sheet[^\n]*\n\[\[chart-1\]\] headline: where the launch stands/);
+  assert.match(brief, /\n\[\[chart-7\]\] gap: the units gained or lost so far against the plan/);
+  assert.ok(!brief.includes('"type":"tiles"'), "the model is told of the figures, not sent them");
+  assert.deepStrictEqual(ev.find(([e]) => e === "done")[1].charts, [], "a figure the answer did not place is not shown");
+  assert.ok(logged.some((l) => /agent: new_le 200 .*figures=0\/12/.test(l)));
+
+  // the answer places two of them: those two are the answer's figures, in the order they were drawn
+  script = [textReply("Well behind.\n\n[[chart-2]]\n\nIt is the entry step.\n\n[[chart-7]]")];
+  ev = await ask({ context: { view: "release", release: "new_le", tab: "agent" }, messages: [{ role: "user", content: "Diagnose this release" }], skill: "diagnose" });
+  asked.pop();
+  const shown = ev.find(([e]) => e === "done")[1].charts;
+  assert.deepStrictEqual(shown.map((c) => [c.id, c.spec.type, c.offered]), [["chart-2", "table", undefined], ["chart-7", "diverging", undefined]]);
+  assert.strictEqual(shown[0].spec.title, "Each stage beside what was expected by now");
   assert.ok(logged.some((l) => /agent: new_le 200 .*skill=diagnose/.test(l)) && !logged.some((l) => /Diagnose this release|arriving/.test(l)), "the log names the skill, never the question or the answer");
 
   // a skill nobody wrote is not switched on; the question is answered as any other
@@ -261,6 +337,17 @@ try {
   const result = JSON.parse(sent.messages[sent.messages.length - 1].content.find((b) => b.type === "tool_result").content);
   assert.match(result.method, /^# Diagnosing a launch/);
   assert.deepStrictEqual(result.sheet, asChannel, "with the reader's Direct display, since the model named none");
+  assert.deepStrictEqual(result.figures.slice(0, 2).map((f) => [f.marker, f.name]), [["[[chart-1]]", "headline"], ["[[chart-2]]", "stages"]], "and the figures to place");
+  assert.match(result.figuresNote, /put its marker on a line of its own/);
+  assert.strictEqual(ev.filter(([e]) => e === "chart").length, 12);
+
+  // a chart the model draws itself after the sheet's figures takes the next number, and always shows
+  script = [toolReply("diagnose_release", { id: "new_le" }), toolReply("diagnose_release", { id: "new_le" }),
+    toolReply("make_chart", { type: "hbar", title: "Visits by channel", x: ["Email", "Other"], series: [{ name: "Visits", values: [1600, 0] }] }), textReply("Here.\n\n[[chart-1]]")];
+  ev = await ask({ context: { view: "release", release: "new_le" }, messages: [{ role: "user", content: "What is going wrong here?" }] });
+  asked.length = 0;
+  assert.strictEqual(ev.filter(([e]) => e === "chart").length, 13, "asking for the sheet twice offers its figures once");
+  assert.deepStrictEqual(ev.find(([e]) => e === "done")[1].charts.map((c) => [c.id, c.spec.type]), [["chart-1", "tiles"], ["chart-13", "hbar"]]);
 } finally {
   console.log = realLog;
   await new Promise((ok) => server.close(ok));

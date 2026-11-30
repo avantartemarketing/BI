@@ -39,6 +39,10 @@ export const Undo = ({ w = 14 }) => I('<path d="M3 8a5 5 0 1 0 1.5-3.5"></path><
 export const Send = ({ w = 15 }) => I('<path d="M2.5 8L13.5 3l-3.5 10.5-2.5-4.5z"></path>', w);
 export const Agent = ({ w = 14 }) => <svg width={w} height={w} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><path d="M3 2.5l10 4.2-4.3 1.6L7 12.8z" /></svg>;
 /* a pulse line: the Diagnose press, and the question it asks */
+export const Copy = ({ w = 14 }) => I('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"></path>', w, 1.4);
+export const TableIcon = ({ w = 14 }) => I('<rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M2 6.5h12M6.5 6.5V13"></path>', w, 1.4);
+export const Info = ({ w = 14 }) => I('<circle cx="8" cy="8" r="6"></circle><path d="M8 7.2v3.6"></path><circle cx="8" cy="5" r="0.4" fill="currentColor"></circle>', w, 1.5);
+export const Alert = ({ w = 14 }) => I('<path d="M8 2.6l5.6 9.9H2.4z"></path><path d="M8 6.6v2.8"></path><circle cx="8" cy="11" r="0.35" fill="currentColor"></circle>', w, 1.5);
 export const Pulse = ({ w = 14 }) => I('<path d="M1.5 8.5h2.8l1.9-4.8 3 8.6 2-3.8h3.3"></path>', w, 1.5);
 export const History = () => I('<path d="M3 8a5 5 0 1 0 1.5-3.5"></path><path d="M3 2.5v2.5h2.5"></path><path d="M8 5.5V8l1.8 1.2"></path>');
 export const Minimise = () => I('<path d="M4 11h8"></path>');

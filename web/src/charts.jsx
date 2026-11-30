@@ -12,7 +12,8 @@
  * SVG in those pixels, so labels placed by percentage land where the figures
  * are. Hover is a row of invisible hit boxes over the plot; the readout is a
  * small panel inside the plot, to the right of the hover line, or to its left
- * past the middle. */
+ * past the middle. The frame and its helpers are exported for the figures the
+ * Agent draws in its chat (agentFigures.jsx), which follow the same grammar. */
 import React, { useState } from "react";
 import { useBoxSize } from "./ui.jsx";
 import { line } from "./chartLine.mjs";
@@ -31,26 +32,26 @@ export const ol = (c = COL.GREY, bg = COL.TINT) => ({ width: 9, height: 9, borde
 export const lk = (c, style = "solid") => ({ width: 12, height: 0, flex: "0 0 12px", borderTop: `2px ${style} ${c}` });
 const dashStyle = (da) => (da === "1 4" ? "dotted" : da && da !== "none" ? "dashed" : "solid");
 
-const P2 = (v, t) => ((v / t) * 100).toFixed(3) + "%";
+export const P2 = (v, t) => ((v / t) * 100).toFixed(3) + "%";
 const pathStyle = (p) => ({
   d: p.d || "M0 0", stroke: p.st || "none", fill: p.fl || "none", fillOpacity: p.fo == null ? 1 : p.fo,
   strokeWidth: p.sw || 0, strokeDasharray: p.da || "none",
 });
-const box = (o, x, y, w, h) => ({ position: "absolute", left: P2(x, o.W), top: P2(y, o.H), width: P2(w, o.W), height: P2(h, o.H) });
-const labY = (o, t, x, y, extra) => ({ t, s: { left: P2(x, o.W), top: P2(y, o.H), transform: "translate(-100%,-50%)", ...(extra || {}) } });
-const labX = (o, t, x, y, extra) => ({ t, s: { left: P2(x, o.W), top: P2(y, o.H), transform: "translate(-50%,0)", ...(extra || {}) } });
-const tipAt = (o, x, title, rows) => ({
+export const box = (o, x, y, w, h) => ({ position: "absolute", left: P2(x, o.W), top: P2(y, o.H), width: P2(w, o.W), height: P2(h, o.H) });
+export const labY = (o, t, x, y, extra) => ({ t, s: { left: P2(x, o.W), top: P2(y, o.H), transform: "translate(-100%,-50%)", ...(extra || {}) } });
+export const labX = (o, t, x, y, extra) => ({ t, s: { left: P2(x, o.W), top: P2(y, o.H), transform: "translate(-50%,0)", ...(extra || {}) } });
+export const tipAt = (o, x, title, rows) => ({
   on: true, title, rows: rows || [],
   s: { top: 0, left: P2(x, o.W), transform: `translateX(${x / o.W > 0.55 ? "calc(-100% - 10px)" : "10px"})` },
 });
-const noTip = { on: false, s: {}, title: "", rows: [] };
+export const noTip = { on: false, s: {}, title: "", rows: [] };
 
-const rr = (x, y, w, h, r) => {
+export const rr = (x, y, w, h, r) => {
   if (w <= 0.2) return "";
   r = Math.min(r, w / 2, h / 2);
   return `M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`;
 };
-const topBar = (x, y, w, h, r) => {
+export const topBar = (x, y, w, h, r) => {
   if (h <= 0) return "";
   r = Math.min(r, w / 2, h);
   return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`;
@@ -63,7 +64,7 @@ const openBar = (x, y, w, h, r) => {
 };
 
 /* The plot, the labels, the hit boxes and the readout, then the legend. */
-function Frame({ o, paths, labs, hits, tip, legend, dot, aria, setHover, plotRef, children }) {
+export function Frame({ o, paths, labs, hits, tip, legend, dot, aria, setHover, plotRef, children }) {
   return (
     <>
       <div className="plot" ref={plotRef}>
@@ -99,7 +100,7 @@ export function Keys({ legend, style }) {
 }
 
 /* the measured width, with a guess until the plot has mounted */
-function useW(fallback = 520) {
+export function useW(fallback = 520) {
   const [ref, w] = useBoxSize();
   return [ref, Math.max(240, Math.round(w || fallback))];
 }

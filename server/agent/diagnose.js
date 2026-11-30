@@ -151,6 +151,66 @@ function upTo(idx, release, share) {
   return { keep: (r) => Number(r[ix.day]) <= day, point: `day ${day} of ${m.of}`, day };
 }
 
+/* A launch's running totals day by day for the pace figures: [{ visits, main, units }] from the day it was
+ * announced (what came before it is counted in on that day) to its last day in the table, `main` its entries or
+ * signups. Null for a launch the table has no rows for. */
+function curve(idx, release, kind) {
+  const rows = idx && idx.by.get(release);
+  const m = idx && idx.meta.get(release);
+  if (!rows || !m || !(m.of > 0)) return null;
+  const { ix } = idx;
+  const main = kind === "TL" ? "signups" : "entries";
+  const per = [];
+  for (const r of rows) {
+    const d = Math.max(0, Math.round(Number(r[ix.day]) || 0));
+    const a = per[d] || (per[d] = { visits: 0, main: 0, units: 0 });
+    a.visits += Number(r[ix.visits]) || 0; a.main += Number(r[ix[main]]) || 0; a.units += Number(r[ix.units]) || 0;
+  }
+  const out = [];
+  let run = { visits: 0, main: 0, units: 0 };
+  for (let d = 0; d < per.length; d++) {
+    const a = per[d];
+    if (a) run = { visits: run.visits + a.visits, main: run.main + a.main, units: run.units + a.units };
+    out.push(run);
+  }
+  return { of: m.of, days: out };
+}
+
+/* The pace figures' numbers: this launch's running totals by day beside each earlier launch of the artist's and
+ * the middle of the reference launches, every one of them read at the same point of its own campaign as the
+ * sheet reads them (the same share gone, the unseen part of today taken off). Early in a campaign the days
+ * shown stop at three times the days so far (a week at least), so the launch is not a sliver at the left. */
+const PACE_MEASURES = ["visits", "main", "units"];
+function paceOf(idx, name, kind, hist, { day, of, part, closed }) {
+  const mine = curve(idx, name, kind);
+  if (!mine || !(of > 0)) return null;
+  const today = closed || num(day) === null ? null : Math.max(0, Math.min(of, Math.round(day)));
+  const span = today !== null && today < of / 3 ? Math.min(of, Math.max(7, today * 3)) : of;
+  const step = Math.max(1, Math.ceil(span / 60));
+  const days = [];
+  for (let d = 0; d <= span; d += step) days.push(d);
+  if (today !== null && !days.includes(today)) { days.push(today); days.sort((a, b) => a - b); }
+  const off = closed ? 0 : num(part) || 0;
+  const theirs = (c) => days.map((d) => {
+    const s = Math.max(0, Math.min(1, (d - off) / of));
+    return c.days[Math.min(c.days.length - 1, Math.min(c.of, Math.round(s * c.of)))];
+  });
+  const cols = (pts) => Object.fromEntries(PACE_MEASURES.map((f) => [f, pts.map((p) => (p ? rnd(p[f], f === "visits" ? 0 : 1) : null))]));
+  const self = cols(days.map((d) => (today !== null && d > today ? null : mine.days[Math.min(d, mine.days.length - 1)])));
+  const earlier = hist.earlier.map((m) => { const c = curve(idx, m.name, kind); return c ? { launch: m.launch, ...cols(theirs(c)) } : null; }).filter(Boolean);
+  let ref = null;
+  const got = (hist.memberNames || []).map((n) => curve(idx, n, kind)).filter(Boolean).map(theirs);
+  if (got.length >= 3) {
+    const q = (xs, p) => { const a = xs.slice().sort((x, y) => x - y); const i = (a.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
+    ref = { launches: got.length };
+    for (const f of PACE_MEASURES) {
+      const at = days.map((_, i) => got.map((pts) => pts[i][f]));
+      ref[f] = { median: at.map((xs) => rnd(q(xs, 0.5), 1)), low: at.map((xs) => rnd(q(xs, 0.25), 1)), high: at.map((xs) => rnd(q(xs, 0.75), 1)) };
+    }
+  }
+  return { kind, main: kind === "TL" ? "signups" : "entries", of, today, days, wholeCampaign: span >= of, self, earlier, ref };
+}
+
 function createDiagnose({ tools, readSnapshot }) {
   const indexRow = (name) => (tools.readIndex().releases || []).find((r) => r.releaseName === name) || null;
 
@@ -238,7 +298,7 @@ function createDiagnose({ tools, readSnapshot }) {
       };
     }
     const self = tally(idx, view.releaseName, () => true, kind, spreadOn);
-    return { self, earlier, ref, otherKind, shape };
+    return { self, earlier, ref, otherKind, shape, idx, memberNames: got.map((x) => x.name) };
   }
 
   /* ---------------------------------------------------------- the parts every kind of launch shares */
@@ -468,7 +528,8 @@ function createDiagnose({ tools, readSnapshot }) {
 
     const gap = targeted || bench ? gapOf(view, targeted, bench, "units") : undefined;
     const cf = view.closeForecast || {};
-    return {
+    const days = hist.idx ? paceOf(hist.idx, view.releaseName, "LE", hist, { day, of, part: num(view.asOfFraction) !== null && view.asOfFraction < 1 ? 1 - view.asOfFraction : 0, closed }) : null;
+    return { pace: days, sheet: {
       sheet: "The diagnosis sheet for a draw launch. Rates are fractions of one (0.012 is 1.2%). plan = what the targets expect by now; reference = similar past launches by the same point; sameArtist = the artist's earlier launches by the same point.",
       release: clean({
         id: view.id, name: view.releaseName, artist: view.artist, kind: "draw launch (limited edition)",
@@ -489,7 +550,7 @@ function createDiagnose({ tools, readSnapshot }) {
       ads,
       gap,
       firstRead: firstRead(gap, "units"),
-    };
+    } };
   }
 
   /* ---------------------------------------------------------- a timed launch */
@@ -583,27 +644,35 @@ function createDiagnose({ tools, readSnapshot }) {
       firstRead: firstRead(gap, unit),
     };
     if (self && self.rows) sheet.release.soFarFromItsDays = clean({ visits: rnd(self.visits), signups: rnd(self.signups), unitsOrdered: rnd(self.units) });
-    return sheet;
+    const mine = hist.idx && hist.idx.meta.get(view.releaseName);
+    const lead = num(clock.of ?? view.of) ?? (mine && mine.of);
+    const pace = hist.idx && lead ? paceOf(hist.idx, view.releaseName, "TL", hist, { day: clock.day ?? view.day, of: lead, part: num(view.asOfFraction) !== null && view.asOfFraction < 1 ? 1 - view.asOfFraction : 0, closed: !before }) : null;
+    return { sheet, pace };
   }
 
-  /* The sheet for a release id, as the reader's page shows it (their Direct display). A launch with nothing to
+  /* The sheet for a release id, as the reader's page shows it (their Direct display), and beside it the numbers
+   * the pace figures draw (server/agent/figures.js), which the model is not sent. A launch with nothing to
    * diagnose yet says so in `nothingYet` and carries no stages. */
-  function diagnose({ id, display } = {}) {
+  function evidence({ id, display } = {}) {
     const { view, applied } = tools.pageView({ id, display });
     const spreadOn = /spread/i.test(applied) && !/as a channel/i.test(applied);
     const head = { id: view.id, name: view.releaseName, artist: view.artist };
-    if (view.upcoming || view.tlState === "upcoming") return { release: head, nothingYet: "This launch has not been announced: there is nothing to diagnose yet. Its page shows the dates, the works and the targets set so far." };
-    if (view.catalogue) return { release: head, nothingYet: "This is an older work still selling, with no campaign running: there is no funnel to diagnose. Its page shows the last 90 days." };
+    const nothing = (why) => ({ sheet: { release: head, nothingYet: why }, pace: null });
+    if (view.upcoming || view.tlState === "upcoming") return nothing("This launch has not been announced: there is nothing to diagnose yet. Its page shows the dates, the works and the targets set so far.");
+    if (view.catalogue) return nothing("This is an older work still selling, with no campaign running: there is no funnel to diagnose. Its page shows the last 90 days.");
     const fb = view.funnelByGroup || {};
     const visits = Object.values(fb).reduce((a, g) => a + (num(g && g.sessions_actual) || 0), 0);
     if (!(visits > 0) && !(num((view.hero || {}).now) > 0) && !(num((view.email || {}).delivered) > 0)) {
-      return { release: head, nothingYet: "Nothing has happened on this launch yet: no visits, no emails and no sales in the data. There is nothing to diagnose until it starts." };
+      return nothing("Nothing has happened on this launch yet: no visits, no emails and no sales in the data. There is nothing to diagnose until it starts.");
     }
-    const sheet = view.type === "TL" ? tlSheet(view, applied, spreadOn) : leSheet(view, applied, spreadOn);
-    return clean(sheet);
+    const made = view.type === "TL" ? tlSheet(view, applied, spreadOn) : leSheet(view, applied, spreadOn);
+    return { sheet: clean(made.sheet), pace: made.pace };
   }
 
-  return { diagnose };
+  /* the sheet alone, as the model reads it */
+  const diagnose = (q) => evidence(q).sheet;
+
+  return { diagnose, evidence };
 }
 
-module.exports = { createDiagnose, reading, shareGone, shortName, tally, dailyIndex };
+module.exports = { createDiagnose, reading, shareGone, shortName, tally, dailyIndex, curve };

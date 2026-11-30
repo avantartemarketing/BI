@@ -25,7 +25,7 @@ export function Turns({ chat }) {
       ))}
       {live && (
         <div className="agentturn">
-          {live.text ? <AnswerText text={live.text} charts={live.charts} /> : null}
+          {live.text ? <AnswerText text={live.text} charts={live.charts} live /> : null}
           {live.status && <p className="aska astatus"><span className="adot" />{live.status}…</p>}
         </div>
       )}
