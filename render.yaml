@@ -2,7 +2,7 @@ services:
   - type: web
     name: avantarte-launch-bi
     runtime: node
-    plan: starter
+    plan: standard        # 2 GB, which the start script's 768 MB heap cap assumes (README, "Memory"); on starter (512 MB) the cap must come down to 192
     branch: main          # the live branch; a service created in the dashboard sets this under Settings -> Build & Deploy
     autoDeploy: true      # every push to it goes live
     # pandas powers the on-box ETL rerun for the live sheet refresh; if the

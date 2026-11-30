@@ -357,7 +357,9 @@ drafts and the orders awaiting payment, joined to the prints through the order, 
 draw is for: the one its winners paid for and its entrants hold pre-authorisation drafts on, a
 release's draws paired together so each has its own work and one entrant in a single draw settles
 which, `server/drawPairs.js`, held to hand-built cases by `node tests/draw_pairs.mjs`; joined inside
-BigQuery on the pseudonymous account id),
+BigQuery on the pseudonymous account id; until a draw has entries a launch still open lists its
+works by their Airtable names, each a row from the first day, docs 6.3 and
+`python3 tests/test_list_works.py`),
 `data/draw_claims.csv` (per draw, the winners whose claim the order table has not caught up
 with yet, so claiming pre-orders never dips the sell-through while the orders land; counted
 only above each draw's lowest count over the last six hours, from a day of pulls kept in
@@ -401,10 +403,12 @@ paid and organic release page → product page, paid and organic product page �
 against the basket's median by the same point of its launches' campaigns (docs/DATA_MODEL.md
 §2.6). Without the file the card says the feed has not been pulled.
 
-**Memory on the 512 MB starter instance.** Results are streamed to disk a page at a time
-and the start script caps Node's heap at 192 MB, so the pull itself is flat (~150 MB)
-however deep `BQ_SINCE` goes. The ETL is what scales: pandas peaks at roughly 90 MB plus
-0.4 MB per 1,000 funnel rows, and the table runs about 430 rows a day. Measured:
+**Memory.** The live service runs on Render's 2 GB instance, and the start script caps
+Node's heap at 768 MB. Results are streamed to disk a page at a time and the local files
+are read a line or a megabyte at a time, so the pull itself is flat however deep
+`BQ_SINCE` goes. The ETL is what scales: pandas peaks at roughly 90 MB plus 0.4 MB per
+1,000 funnel rows, and the table runs about 430 rows a day. Measured on the 512 MB starter
+instance, when the cap was 192 MB:
 
 | `BQ_SINCE` | funnel rows | ETL peak | with Node | on 512 MB |
 |---|---|---|---|---|
@@ -412,11 +416,18 @@ however deep `BQ_SINCE` goes. The ETL is what scales: pandas peaks at roughly 90
 | 2024-01-01 | ~420k | ~240 MB | ~390 MB | comfortable |
 | 2023-01-01 | ~575k | ~300 MB | ~450 MB | fits, little headroom |
 
-Deeper than that wants Render's 2 GB plan. The history only earns its keep once the
-upstream table carries announcement dates for the back catalogue (data-quality issue 8),
-so there is no rush to reach for it. If the process is ever OOM-killed mid-refresh the
-symptom is the whole app going 502 for a moment and the header reading **Source status
-unknown** afterwards; shorten `BQ_SINCE`.
+By 30 November 2026 the whole box peaked around 870 MB in a refresh (the build's pandas
+steps, with the funnel at ~460k rows), so Node's 768 MB beside the build still fits in
+2 GB with room to spare. Until that day the cap was still the starter instance's 192 MB,
+and the refresh's row count read the whole funnel file into memory at once: the server
+died out of memory 21 times between 12 and 30 November, each time 12-15 seconds into a
+refresh. Back on the 512 MB instance the cap must come down to 192 MB again.
+
+If the process is ever killed out of memory the symptom is the whole app going 502 for a
+moment (Render's events list a failed server with exit code 134, and the log reads
+"JavaScript heap out of memory") and the header reading **Source status unknown**
+afterwards. The service's log, events and memory graph can be read through Render's API
+(`/v1/logs`, `/v1/services/<id>/events`, `/v1/metrics/memory`).
 
 ### Re-running the benchmark panel
 
