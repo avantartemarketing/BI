@@ -4,7 +4,9 @@ What a Claude reading Avant Arte's launch data through the connector needs befor
 answers: which tool to reach for, what the BigQuery tables hold, how the channels are
 grouped and read, and the traps that change answers. The connector's `start_here` tool
 returns this file, with the list of the dashboard's tables and documents after it
-(`server/mcp/index.js`). Keep it accurate when a feed or a convention changes.
+(`server/mcp/index.js`). Keep it accurate when a feed or a convention changes. The
+dashboard's own Agent has the same two BigQuery tools and reads sections 3 to 8 as part
+of its instructions (`server/agent/prompt.js`, between the two marked lines below).
 
 Everything here reads, with one exception: `set_works` ticks or unticks works of a limited
 edition release (section 2). No tool changes a target, a date, a price, a page or the data.
@@ -33,6 +35,7 @@ and the BigQuery tables underneath, back to 2019.
 | Across releases, from what the dashboard already aggregates: units paid by day and channel, ad spend, email sends, posts, past launches | `describe_table`, then `query_table` |
 | A launch at a point of its campaign, or two launches side by side at the same point: visits, entries or signups and units by day and channel | `query_table` on `funnel_daily` (draw launches) or `tl_funnel_daily` (timed launches): every row carries the day of the campaign, and `release_clusters` and `tl_panel` are whole-campaign totals |
 | Anything over the whole history, by channel, by launch or by person: trends over years, funnels, cohorts, repeat buyers | `bigquery_sql` (and `bigquery_tables` for a table's columns) |
+| Where visits came from below the channel: a partner, one email or post, a newsletter, a press piece, a site, a link's source, medium, campaign or content | `bigquery_sql` on the link's tags (section 4, "Below the channel"): the dashboard's tables stop at the channel |
 | How a figure is worked out, what a term means | `read_docs` |
 
 `set_works` is the one tool that changes the dashboard, and only on a person's say-so: it
@@ -53,6 +56,7 @@ For a figure a release's page shows, read the page (`get_release`) and use it as
 do not recompute it. The page counts units paid in the Shopify orders over the release's
 window; the funnel's own purchase count differs slightly (METHODOLOGY 1).
 
+<!-- The dashboard's Agent reads from here to the closing marked line (server/agent/prompt.js). -->
 ## 3. The BigQuery tables
 
 All in `avantarte-data-production.AA_company_tables`. Name them in full, in backticks.
@@ -70,6 +74,9 @@ from 16 August 2022, draw entries from September 2023.
   `announcement_date`, and the campaign clock (`days_since_announcement`,
   `pct_days_since_announcement`: 0 at the announce, 1 at the close; `campaign_stage`)
 - the channel: `AA_session_custom_channel_group_split_touch` (section 4)
+- where the session came from, below the channel: the tags on its link,
+  `utm_source_split_touch`, `utm_medium_split_touch`, `utm_campaign_split_touch`,
+  `utm_content_split_touch` (section 4, "Below the channel"); the page, `page_path`
 - the person: `aa_account_id`, on signed-in rows only (section 7)
 - a purchase: `order_pieces` (units), `order_products`, `order_type`, `pr_order` (private
   room), `shopify_order_id`, `purchase_with_draw_entry`, `purchase_with_preorder_app`
@@ -143,6 +150,55 @@ deal, so say which reading you used: "as attributed", or "with Direct and Untrac
 spread, as the dashboard shows it". To spread in SQL, scale each remaining channel by
 total over (total less the part being spread), per period.
 
+### Below the channel: the link's tags, and partners
+
+The channel is read from the tags on the link a session came in through, or from the site
+that referred it. Every event row keeps them: `utm_source_split_touch`,
+`utm_medium_split_touch`, `utm_campaign_split_touch` and `utm_content_split_touch` are the
+tags of the session the event is credited to, as the channel is (the plain `utm_*`
+columns are the session's own). A visit from another site with no tags has the site's
+domain as its source and `referral` as its medium. Read them whenever a question goes
+below the channel: one email or post, a partner, a newsletter, a press piece, a site.
+Lower-case a tag before grouping on it: the same source arrives in several spellings. The
+dashboard's tables stop at the channel, so a question like this is BigQuery's.
+
+**Partners** (a museum, a charity, a gallery, an estate, a brand: whoever a launch is made
+with or promoted by) have no channel of their own. Their visits fall in Other (as the
+channels Other and Referral Other), and the tags name them:
+
+- the link Avant Arte gives a partner to share: source `partner`, now and then
+  `partner_<name>` (`partner_york`, `partner_dm`), medium `referral`, the launch's campaign
+  code as the campaign, and sometimes where it was clicked as the content
+  (`referral_instagram.com`). In 2025 and 2026 it brought about 9,500 sessions over 107
+  launches (checked 30 November 2026);
+- the partner's own email: its name, or the platform it sends with, as the source, and
+  `email` as the medium (`(red)`, `the design museum`, `wordfly`, `sfmc`). Avant Arte's own
+  email is `hs_email` and is AA Email, not Other;
+- the partner's site: its domain as the source, `referral` as the medium (`red.org`).
+
+So "did partners bring any traffic" is answered by listing a launch's sources within Other
+and Referral Other (source, medium and campaign, with sessions, entries and units) and
+naming the ones that are partners, not by one tag. A draw entry or a purchase carries the
+tags of the session it is credited to, so each source's entries and units count the same
+way.
+
+**Link checkers are not people.** An email security service opens every link of an email
+as it lands in each inbox, from a new device each time, and reads nothing. It shows as a
+burst on one link within minutes: a session per device, no second page, no time on the
+site, nobody signed in. The tags it passes on are often scrambled letter for letter
+(`EMAIL_CAMPAIGN` arrives as `FZBVY_DBZCBVTA`, `the design museum` as
+`guf effvta zhffhz`), which marks the burst. On Harland Miller's launch of 2026 Q4 the
+Design Museum's email of 27 November 2026 brought 240 sessions with scrambled tags in 27
+minutes and 8 with its tags as sent; (RED)'s email of 23 November, 52 scrambled in five
+minutes and 47 as sent. Not one scrambled session read a second page, stayed ten seconds
+or was signed in. Leave such bursts out of a count of what a partner brought, and say
+so. The dashboard's own visit counts include them: they were most of that launch's Other
+visits on 27 November.
+
+**An address in a tag.** `utm_source` holds an email address on a few rows, and a result
+that carries one is refused. Blank them in the query when returning a tag:
+`IF(STRPOS(utm_source_split_touch, '@') > 0, '(address)', LOWER(utm_source_split_touch))`.
+
 ## 5. Counting
 
 - **Units sold** over the whole history, LE and TL together: `SUM(order_pieces)` over
@@ -180,12 +236,11 @@ total over (total less the part being spread), per period.
 ## 7. People
 
 Report counts, never people. Do not return names, email addresses, phone numbers,
-handles, order names or dates of birth, and do not try to identify a customer. The
-connector refuses a query that reads an address or one of those columns, and a result
-that carries one; the rule holds for any column it does not catch. Inside a query a
-person is `aa_account_id`: join and count on it, and return the counts. If someone asks
-for a list of people, say the connector does not give one and that the repository owner
-can pull it.
+handles, order names or dates of birth, and do not try to identify a customer. A query
+that reads an address or one of those columns is refused, and so is a result that carries
+one; the rule holds for any column the check does not catch. Inside a query a person is
+`aa_account_id`: join and count on it, and return the counts. If someone asks for a list
+of people, say that this does not give one and that the repository owner can pull it.
 
 ## 8. Worked queries
 
@@ -247,6 +302,29 @@ SELECT EXTRACT(YEAR FROM ts) AS year, ch AS purchase_channel, COUNT(*) AS purcha
   ROUND(AVG(had_social), 3) AS share_with_earlier_social
 FROM flagged GROUP BY year, purchase_channel HAVING purchases >= 50 ORDER BY year, purchases DESC
 ```
+
+One launch's sources below the channel (here what sat in Other on Harland Miller's launch
+of 2026 Q4, partners among it), with when each arrived, so a burst of link checks shows:
+
+```sql
+SELECT AA_session_custom_channel_group_split_touch AS channel,
+  IF(STRPOS(COALESCE(utm_source_split_touch, ''), '@') > 0, '(address)', LOWER(utm_source_split_touch)) AS source,
+  LOWER(utm_medium_split_touch) AS medium,
+  IF(STRPOS(COALESCE(utm_campaign_split_touch, ''), '@') > 0, '(address)', utm_campaign_split_touch) AS campaign,
+  COUNTIF(event_name = 'session_start') AS sessions,
+  COUNTIF(event_name = 'page_view') AS page_views,
+  COUNTIF(event_name = 'draw entry intent') AS entries,
+  SUM(IF(event_name = 'purchase', order_pieces, 0)) AS units,
+  MIN(event_date) AS first_day, MAX(event_date) AS last_day,
+  TIMESTAMP_DIFF(MAX(IF(event_name = 'session_start', event_timestamp, NULL)),
+                 MIN(IF(event_name = 'session_start', event_timestamp, NULL)), MINUTE) AS minutes_from_first_to_last
+FROM `avantarte-data-production.AA_company_tables.LE_Funnel_Report`
+WHERE simple_release_name = 'Harland Miller · Multiple · 2026 Q4'
+  AND AA_session_custom_channel_group_split_touch IN ('Other', 'Referral Other', 'AA Other')
+GROUP BY channel, source, medium, campaign
+ORDER BY sessions DESC
+```
+<!-- The Agent's part ends here. -->
 
 ## 9. Answering
 

@@ -13,11 +13,23 @@
  *
  * The key is ANTHROPIC_API_KEY from the environment and is never logged; nor
  * are the questions or the answers - only the release id, the number of
- * steps, the tokens and the time. Nothing here writes to the dashboard's
- * state: the tools only read. */
+ * steps, the tokens, the queries and the time. Nothing here writes to the
+ * dashboard's state: the tools only read.
+ *
+ * Since 30 November 2026 the Agent also queries the event-level data in
+ * BigQuery, with the connector's two tools and guard (server/agent/bigquery.js),
+ * whenever the service account is configured. The dashboard's tables stop at
+ * the channel; the owner asked it whether partners had brought traffic to a
+ * launch, and it could only say that partners have no channel and point to
+ * the data team, while the tags that name them were in the events all along.
+ *   AGENT_SQL=off           the Agent without BigQuery (the tables and docs only)
+ *   AGENT_SQL_MAX_GB        the most one query may scan, default 10
+ *   AGENT_SQL_WAIT_S        how long a query may run, default 60
+ *   AGENT_SQL_CONCURRENCY   queries running at once across every chat, default 3 */
 const AnthropicSDK = require("@anthropic-ai/sdk");
 const { createTools, TOOL_DEFS, mask } = require("./tools");
 const { createPrompt } = require("./prompt");
+const { createBigQuery, agentToolDefs } = require("./bigquery");
 
 const Anthropic = AnthropicSDK.default || AnthropicSDK;
 const MODEL = process.env.AGENT_MODEL || "claude-opus-5-5";
@@ -26,10 +38,27 @@ const MAX_STEPS = 12;              // model calls per question; the last one mus
 const MAX_MS = 180000;             // a question gives up after three minutes
 const HOURLY = Number(process.env.AGENT_HOURLY_LIMIT) || 60;   // questions per person per hour
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+const posNum = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 
-function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
+function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail, bq, accessToken }) {
   const tools = createTools({ ROOT, DATA, SOURCES, readSnapshot });
-  const systemText = createPrompt({ ROOT, tools });
+  // BigQuery, with the connector's guard and the Agent's own limits: smaller results than the
+  // connector's, since a result goes into the conversation, and a shorter wait, since a question
+  // gives up after three minutes
+  const bigquery = createBigQuery({
+    bq, accessToken, via: "this tool",
+    maxBytes: posNum(process.env.AGENT_SQL_MAX_GB, 10) * 1e9,
+    waitMs: posNum(process.env.AGENT_SQL_WAIT_S, 60) * 1000,
+    concurrency: posNum(process.env.AGENT_SQL_CONCURRENCY, 3),
+    defaultRows: 100, maxRows: 500, maxResultChars: 30000,
+  });
+  let sqlOn = false;
+  try { sqlOn = process.env.AGENT_SQL !== "off" && bigquery.configured(); } catch (e) {
+    console.warn(`agent: BigQuery is set up wrongly, so the Agent answers without it (${String(e.message).slice(0, 160)})`);
+  }
+  const TOOLS = sqlOn ? [...TOOL_DEFS, ...agentToolDefs(bigquery)] : TOOL_DEFS;
+  const systemText = createPrompt({ ROOT, tools, bigquery: sqlOn });
+  console.log(`agent: ${sqlOn ? "with" : "without"} BigQuery`);
   let client = null;
   const getClient = () => {
     if (!process.env.ANTHROPIC_API_KEY) return null;
@@ -86,11 +115,13 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
       case "query_table": return `Checking ${PLAIN[i.table] || "the data"}`;
       case "read_docs": return "Checking how the dashboard works this out";
       case "make_chart": return "Drawing a chart";
+      case "bigquery_tables": return "Checking what the raw data holds";
+      case "bigquery_sql": return "Looking through the raw visits, entries and sales";
       default: return "Working";
     }
   }
 
-  function runTool(name, input, charts) {
+  async function runTool(name, input, charts, spent) {
     const i = input && typeof input === "object" ? input : {};
     switch (name) {
       case "list_releases": return tools.listReleases(i);
@@ -103,6 +134,16 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
         const id = `chart-${charts.length + 1}`;
         charts.push({ id, spec });
         return { id, marker: `[[${id}]]`, note: `Drawn. Put [[${id}]] on its own line in your answer where it belongs.` };
+      }
+      case "bigquery_tables":
+        if (!sqlOn) throw new Error(`Unknown tool ${name}`);
+        return (await bigquery.tables({ table: i.table })).out;
+      case "bigquery_sql": {
+        if (!sqlOn) throw new Error(`Unknown tool ${name}`);
+        spent.queries += 1;
+        const { out } = await bigquery.sql({ sql: i.sql, max_rows: i.max_rows });
+        spent.gb += parseFloat(out.scanned) || 0;
+        return out;
       }
       default: throw new Error(`Unknown tool ${name}`);
     }
@@ -142,6 +183,7 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
     const started = Date.now();
     const usage = { in: 0, out: 0, cacheRead: 0, cacheWrite: 0 };
     const charts = [];
+    const spent = { queries: 0, gb: 0 };   // BigQuery, for the log line
     let steps = 0;
 
     const messages = [...history, { role: "system", content: contextText(ctx) }];
@@ -156,7 +198,7 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
           model: MODEL,
           max_tokens: 16000,
           system,
-          tools: TOOL_DEFS,
+          tools: TOOLS,
           messages,
           output_config: { effort: EFFORT },
           ...(last ? { tool_choice: { type: "none" } } : {}),
@@ -198,7 +240,7 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
           send("status", { text: statusOf(call.name, call.input) });
           let content, isError = false;
           try {
-            content = JSON.stringify(runTool(call.name, call.input, charts));
+            content = JSON.stringify(await runTool(call.name, call.input, charts, spent));
             if (call.name === "make_chart") send("chart", charts[charts.length - 1]);
           } catch (e) {
             content = `Error: ${mask(e.message)}`; isError = true;
@@ -210,7 +252,7 @@ function install(app, { ROOT, DATA, SOURCES, readSnapshot, sessionEmail }) {
       }
       if (!answer) answer = "I ran out of steps before I had an answer. Try a narrower question.";
       send("done", { text: answer, charts });
-      log(200, `steps=${steps + 1} in=${usage.in} cache_read=${usage.cacheRead} cache_write=${usage.cacheWrite} out=${usage.out} ms=${Date.now() - started}${lean ? " lean" : ""}`);
+      log(200, `steps=${steps + 1} in=${usage.in} cache_read=${usage.cacheRead} cache_write=${usage.cacheWrite} out=${usage.out}${spent.queries ? ` sql=${spent.queries} gb=${spent.gb.toFixed(2)}` : ""} ms=${Date.now() - started}${lean ? " lean" : ""}`);
     } catch (e) {
       let error = "The agent could not answer. Try again.";
       if (e instanceof Anthropic.APIUserAbortError || ac.signal.aborted) error = open ? "That took too long - try a narrower question." : "cancelled";

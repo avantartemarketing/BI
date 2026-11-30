@@ -738,7 +738,9 @@ file true, it is the context a chat has. Five are the Agent's read-only tools, u
 `list_releases`, `get_release`, `describe_table`, `query_table`, `read_docs`. Two reach
 BigQuery: `bigquery_tables` (the tables the dashboard is built on and any table's
 columns, by name, since the service account is granted tables and cannot list the
-dataset) and `bigquery_sql` (one SELECT, through `query()` in `server/bigquery.js`).
+dataset) and `bigquery_sql` (one SELECT, through `query()` in `server/bigquery.js`). The
+dashboard's Agent has the same two, through the same guard (`server/agent/bigquery.js`), and
+reads sections 3 to 8 of the guide in its prompt, so a change there reaches both.
 
 **The one write.** `set_works` ticks or unticks works of a limited edition release, as the
 tick on the Target setting tab's works grid does: a work left out stays on the grid and counts
@@ -1176,7 +1178,17 @@ questions across launches that no card shows. It reads the release snapshots (wi
 reader's Direct display, so its figures match the screen), the tables under `data/` (units
 paid by day and channel, orders by product, spend, social posts, email sends, the LE and TL
 panels, every launch day by day with the day of its campaign, the index), and the docs: `docs/AGENT_GUIDE.md` (how the dashboard is built, card by
-card) and `docs/METHODOLOGY.md` are always in front of it, the rest it reads by section. It
+card) and `docs/METHODOLOGY.md` are always in front of it, the rest it reads by section.
+Below the channel it queries BigQuery itself (since 30 November 2026): the connector's two
+tools, `bigquery_tables` and `bigquery_sql`, through the same guard
+(`server/agent/bigquery.js`: one SELECT, no column that names a person, no address in a
+result, counts not people), with the connector's guide to the event data, sections 3 to 8 of
+`docs/CONNECTOR_GUIDE.md`, in its prompt. That is how it finds a partner, one email or post or
+a referring site within a channel: the owner had asked it whether partners brought traffic to
+a launch and it could not see past the channel. `AGENT_SQL=off` takes BigQuery away again;
+`AGENT_SQL_MAX_GB` (default 10), `AGENT_SQL_WAIT_S` (60) and `AGENT_SQL_CONCURRENCY` (3) are
+its limits, and its results are smaller than the connector's (100 rows by default, 500 at
+most). The log line of a question adds the queries and the gigabytes they read. It
 can draw line, bar, stacked, horizontal-bar and scatter charts in the chat, with the
 dashboard's chart components (`AgentChart.jsx`). It cannot change anything: its six tools
 (`server/agent/tools.js`) only read, and a chart lives only in the chat. On a release page
@@ -1191,7 +1203,9 @@ hard it thinks, `AGENT_HOURLY_LIMIT` (default 60 questions per person per hour).
 the tool definitions sit behind a prompt-cache breakpoint, so the follow-up calls in one
 question read them from the cache. Logs carry the release id, the steps, the tokens and the
 time, never the questions or the answers. Without the key the Agent says it is not
-configured. `node tests/agent_tools.mjs` checks the tools on the committed data.
+configured. `node tests/agent_tools.mjs` checks the tools on the committed data;
+`node tests/agent_bigquery.mjs` runs a question end to end through BigQuery's guard, with
+stand-ins for the model and BigQuery.
 Suggested actions are not on the page yet (behind a
 `betaActions` flag until the agent that recommends them is designed).
 

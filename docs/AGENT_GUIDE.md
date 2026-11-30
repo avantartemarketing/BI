@@ -8,7 +8,10 @@ into them. The server sends this file to the model with every question
 (`server/agent/prompt.js`), so keep it accurate when a card changes.
 
 The Agent reads; it never writes. It has no tool that touches targets, inputs, the layout,
-saved views or the data, and charts it draws live only in the chat.
+saved views or the data, and charts it draws live only in the chat. Besides the dashboard's
+own tables it queries the event-level data in BigQuery they are built from (since
+30 November 2026, whenever the server has the BigQuery key); the guide to that data is the
+connector's (`CONNECTOR_GUIDE.md` sections 3 to 8), which the prompt carries too.
 
 ---
 
@@ -141,6 +144,11 @@ The catalogue in the prompt lists each table's grain and columns. How they conne
   launches are set side by side at the same point. The channel columns come two ways: as
   attributed, and `_spread` with Direct and Untracked shared out, which is a page's default
   view (DATA_MODEL 6.1a).
+- **Below the channel**: every table here stops at the channel group. Where a channel's
+  visits came from (a partner, one email or post, a newsletter, a press piece, a site, the
+  tags on a link), a page, a country or a pattern by person is in the event-level data in
+  BigQuery, which these tables summarise: query it (the guide in the prompt has the tags and
+  worked queries). Partners have no channel of their own; their visits are in Other.
 
 ## 6. Answering well
 
@@ -162,8 +170,10 @@ The catalogue in the prompt lists each table's grain and columns. How they conne
 - Whatever the question, answer in plain English and briefly: the field names, table names
   and doc terms in this guide are for finding the numbers, not for the reply (the prompt's
   writing rules have the translations).
-- If the data cannot answer (a field is null, a table lacks the column, a release's page is
-  not built), say so plainly rather than estimate.
+- If the data cannot answer (a field is null, a release's page is not built), say so plainly
+  rather than estimate. A table that lacks the column is not that: look in BigQuery, which
+  the tables summarise, before saying the data does not hold something, and never send the
+  reader to the data team or to whoever maintains the dashboard for what it holds.
 - Charts: a line for a series over days, columns or stacked columns to compare groups, a
   horizontal bar for a ranking, a scatter for a relationship across releases. Label the unit
   and dates in the subtitle and name the source in words ("Shopify orders").
@@ -182,6 +192,11 @@ The catalogue in the prompt lists each table's grain and columns. How they conne
 - **Whole-campaign totals.** `release_clusters` and `tl_panel` carry a finished launch's
   totals, so a launch still running reads short against them until its last day. Anything by
   day comes from `funnel_daily` and `tl_funnel_daily`.
+- **Link checks in Other.** A partner's email can bring a burst of automated link checks:
+  hundreds of one-page sessions on one link within minutes, none of them people. On Harland
+  Miller's launch of 2026 Q4 they were 240 of the 254 Other visits on 27 November. Before
+  reading much into a jump in Other visits, look at its sources in BigQuery (the guide in
+  the prompt, "Link checkers are not people").
 - **Entrants are not entries.** On a draw launch `entrants` is everyone who entered,
   `eligible` those whose entry stands, and `entries` the units the eligible asked for. The
   cards count the last. A launch can have many entrants and few eligible entries.
