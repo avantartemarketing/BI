@@ -133,10 +133,10 @@ const FULL_EVERY_DAYS = Math.max(1, Number(process.env.BQ_FULL_EVERY_DAYS) || 7)
 // event table, 0.6 GB, so daily rather than hourly
 const NAMES_CHECK_HOURS = Math.max(1, Number(process.env.BQ_NAMES_CHECK_HOURS) || 24);
 // One page is the only thing held in memory. 5k rows of the 33-column funnel
-// table is ~6 MB of API JSON; with the heap capped at 192 MB in package.json's
-// start script (V8 otherwise lets garbage pile up to whatever the box allows)
-// the process peaks around 150 MB on a 575k-row pull, leaving the ETL its share
-// of the 512 MB instance.
+// table is ~6 MB of API JSON, so the pull itself stays flat however long the
+// history. The heap is capped in package.json's start script (V8 otherwise
+// lets garbage pile up to whatever the box allows): 768 MB on the 2 GB
+// instance, which leaves the ETL's pandas steps their share (README, "Memory").
 const PAGE_ROWS = 5000;
 
 // Table/dataset names are interpolated into SQL (BigQuery has no bind syntax
@@ -1457,11 +1457,32 @@ async function scanLocal(file, onLine) {
   return { header, rows };
 }
 
+/* How many rows a local file holds: its non-empty lines, less the header.
+ * Read a megabyte at a time, so the count costs no memory however long the
+ * file. It once read the whole file into one string and split it into its
+ * lines: on the ~460k-row funnel that briefly held more than the server's
+ * heap had spare, and the hourly refresh died out of memory 12-15 seconds in
+ * (21 times between 12 and 30 November 2026, each a moment of 502s). */
 function existingRows(file) {
+  let fd;
+  try { fd = fs.openSync(file, "r"); } catch { return 0; }
   try {
-    // header line does not count
-    return Math.max(fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length - 1, 0);
-  } catch { return 0; }
+    const buf = Buffer.allocUnsafe(1 << 20);
+    let lines = 0, open = false, n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      const chunk = n === buf.length ? buf : buf.subarray(0, n);
+      let at = 0;
+      for (;;) {
+        const nl = chunk.indexOf(10, at);
+        if (nl === -1) { if (at < n) open = true; break; }
+        if (nl > at || open) lines++;
+        open = false;
+        at = nl + 1;
+      }
+    }
+    if (open) lines++;
+    return Math.max(lines - 1, 0);   // header line does not count
+  } catch { return 0; } finally { fs.closeSync(fd); }
 }
 
 /* Refuse to replace a longer history with a shorter one. The 50k sheet cap
