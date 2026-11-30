@@ -147,11 +147,13 @@ assert.throws(() => t.readDocs({ doc: "DATA_MODEL", section: "no such heading at
 // make_chart: checked before drawing
 assert.strictEqual(t.makeChart({ type: "line", title: "x", x: ["a", "b"], series: [{ name: "s", values: [1, null] }] }).series[0].values[1], null);
 assert.throws(() => t.makeChart({ type: "line", title: "x", x: ["a"], series: [{ name: "s", values: [1, 2] }] }), /values for 1 x labels/);
-assert.throws(() => t.makeChart({ type: "pie", title: "x" }), /type must be/);
+assert.throws(() => t.makeChart({ type: "radar", title: "x" }), /type must be/);
+assert.strictEqual(t.makeChart({ type: "pie", title: "x", x: ["All"], series: [{ name: "a", values: [1] }, { name: "b", values: [2] }] }).type, "split", "a pie is drawn as a bar in its parts");
+assert.ok(TOOL_DEFS.find((x) => x.name === "make_chart").input_schema.properties.type.enum.includes("waterfall"), "the forms are in tests/agent_figures.mjs");
 assert.throws(() => t.makeChart({ type: "scatter", title: "x", points: [{ x: 1 }] }), /scatter/);
 
-// nothing the model can call writes: the six tools, all readers or the chat's chart
-assert.deepStrictEqual(TOOL_DEFS.map((x) => x.name), ["list_releases", "get_release", "describe_table", "query_table", "read_docs", "make_chart"]);
+// nothing the model can call writes: the seven tools, all readers or the chat's chart (the diagnosis sheet is tests/agent_skill.mjs's)
+assert.deepStrictEqual(TOOL_DEFS.map((x) => x.name), ["list_releases", "get_release", "diagnose_release", "describe_table", "query_table", "read_docs", "make_chart"]);
 assert.ok(!/writeFile|appendFile|unlink|rename|mkdir/.test(fs.readFileSync(path.join(ROOT, "server", "agent", "tools.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")));
 
 console.log("agent tools: ok");

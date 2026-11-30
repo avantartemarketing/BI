@@ -14,6 +14,7 @@
  * has address-shaped strings masked before it goes to the model. */
 const fs = require("fs");
 const path = require("path");
+const { check: checkChart, TYPES: CHART_TYPES } = require("./charts");
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const mask = (s) => (typeof s === "string" ? s.replace(EMAIL_RE, "[address hidden]") : s);
@@ -299,7 +300,10 @@ function createTools({ ROOT, DATA, SOURCES, readSnapshot, docsDir }) {
     return { from: "nothing saved: the page runs on what the feeds and Airtable give", inputs: found && typeof found === "object" ? found : null };
   }
 
-  function getRelease({ id, fields, display, line, targets_from: targetsFrom, settings } = {}) {
+  /* A release's page as the reader sees it: the snapshot with the view their Direct display (or a line, or the
+   * plan) lays over it, and the words for which view that is. get_release reads fields off it; the diagnosis
+   * sheet (server/agent/diagnose.js) reads the whole of it. */
+  function pageView({ id, display, line, targets_from: targetsFrom } = {}) {
     const clean = String(id || "").replace(/[^a-z0-9_]/g, "");
     if (!clean) throw new Error("Give a release id (from list_releases).");
     const snap = readSnapshot(clean);
@@ -310,6 +314,11 @@ function createTools({ ROOT, DATA, SOURCES, readSnapshot, docsDir }) {
     const { view, applied } = viewOf(snap, display, line, targetsFrom);
     delete view.variants;
     delete view.slack;
+    return { clean, snap, view, applied };
+  }
+
+  function getRelease({ id, fields, display, line, targets_from: targetsFrom, settings } = {}) {
+    const { clean, snap, view, applied } = pageView({ id, display, line, targets_from: targetsFrom });
     const head = { id: snap.id, releaseName: snap.releaseName, type: snap.type, asOf: snap.asOf, display: applied };
     if (settings === true) head.settings = settingsOf(clean);
     if (Array.isArray(snap.lines) && snap.lines.length) head.lines = snap.lines.map((l) => (l && typeof l === "object" ? { key: l.key, name: l.name || l.label } : l));
@@ -559,43 +568,11 @@ function createTools({ ROOT, DATA, SOURCES, readSnapshot, docsDir }) {
   }
 
   /* ---------------------------------------------------------------- make_chart
-   * Validates a chart the model wants drawn in the chat; the browser draws it
-   * with the dashboard's own chart components (web/src/AgentChart.jsx). */
-  const CHART_TYPES = ["line", "bar", "stacked_bar", "hbar", "scatter"];
-  const STYLES = ["actual", "target", "benchmark", "projection", "comparison", "positive", "negative"];
-  const FORMATS = ["number", "percent", "euro", "units"];
-  function makeChart(spec = {}) {
-    const type = spec.type;
-    if (!CHART_TYPES.includes(type)) throw new Error(`type must be one of ${CHART_TYPES.join(", ")}`);
-    const title = String(spec.title || "").slice(0, 120);
-    if (!title) throw new Error("Give the chart a title.");
-    const finite = (v) => v === null || (typeof v === "number" && isFinite(v));
-    const out = { type, title, subtitle: spec.subtitle ? String(spec.subtitle).slice(0, 200) : undefined, source: spec.source ? String(spec.source).slice(0, 200) : undefined,
-      format: FORMATS.includes(spec.format) ? spec.format : "number", x_label: spec.x_label ? String(spec.x_label).slice(0, 60) : undefined, y_label: spec.y_label ? String(spec.y_label).slice(0, 60) : undefined };
-    if (type === "scatter") {
-      const pts = Array.isArray(spec.points) ? spec.points : [];
-      if (pts.length < 2 || pts.length > 500) throw new Error("A scatter needs 2 to 500 points: [{x, y, label}].");
-      for (const p of pts) if (!finite(p.x) || !finite(p.y) || p.x == null || p.y == null) throw new Error("Every point needs numeric x and y.");
-      out.points = pts.map((p) => ({ x: p.x, y: p.y, label: p.label ? String(p.label).slice(0, 80) : undefined, group: p.group ? String(p.group).slice(0, 40) : undefined }));
-      out.x_format = FORMATS.includes(spec.x_format) ? spec.x_format : "number";
-      return out;
-    }
-    const x = Array.isArray(spec.x) ? spec.x.map((v) => String(v).slice(0, 40)) : [];
-    if (!x.length || x.length > 400) throw new Error("x needs 1 to 400 category labels (dates, names).");
-    const series = Array.isArray(spec.series) ? spec.series : [];
-    if (!series.length || series.length > 8) throw new Error("Give 1 to 8 series: [{name, values, style}].");
-    out.x = x;
-    out.series = series.map((s, i) => {
-      const values = Array.isArray(s.values) ? s.values : [];
-      if (values.length !== x.length) throw new Error(`Series ${i + 1} has ${values.length} values for ${x.length} x labels.`);
-      if (!values.every(finite)) throw new Error(`Series ${i + 1} has a value that is not a number or null.`);
-      return { name: String(s.name || `Series ${i + 1}`).slice(0, 60), values, style: STYLES.includes(s.style) ? s.style : undefined };
-    });
-    if (type === "hbar" && x.length > 40) throw new Error("A horizontal bar chart takes at most 40 rows; show the top ones.");
-    return out;
-  }
+   * Checks a figure the model wants in the chat (server/agent/charts.js has the forms and the rules); the
+   * browser draws it with the dashboard's own chart components (web/src/AgentChart.jsx). */
+  const makeChart = (spec) => checkChart(spec);
 
-  return { listReleases, getRelease, describeTable, queryTable, readDocs, makeChart, loadTable, docText, docExists, TABLES, DOCS, readIndex };
+  return { listReleases, getRelease, pageView, describeTable, queryTable, readDocs, makeChart, loadTable, docText, docExists, TABLES, DOCS, readIndex };
 }
 
 /* The tool definitions the model sees. Kept in a fixed order with fixed text
@@ -625,6 +602,19 @@ const TOOL_DEFS = [
         fields: { type: "array", items: { type: "string" }, description: "Dot paths to read (up to 12)" },
         display: { type: "string", enum: ["spread", "channel"], description: "Direct display; omit to use the reader's" },
         line: { type: "string", description: "A line key, for a release selling two lines" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "diagnose_release",
+    description: "Lay out a release's funnel for a diagnosis: every stage in order (told, responded, visited, looked at a work, entered or signed up, bought, which work), each with the launch's figure so far beside what its targets expect by now, what similar past launches had by the same point of their campaigns, and what the same artist's earlier launches had by the same point; then the shortfall split in units between visits and conversion, channel by channel. It returns the sheet with the method for reading it. Call it first when someone asks what is going wrong (or right) with a launch, why it is behind or ahead, or for a diagnosis; not for a quick \"how is it doing\" or a single figure.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Release id, e.g. warhol_le_26" },
+        display: { type: "string", enum: ["spread", "channel"], description: "Direct display; omit to use the reader's" },
       },
       required: ["id"],
       additionalProperties: false,
@@ -701,35 +691,85 @@ const TOOL_DEFS = [
   },
   {
     name: "make_chart",
-    description: "Draw a chart in the chat with the dashboard's chart style. Only the chat shows it: the dashboard itself is never changed. Types: line (a series over time), bar (grouped columns), stacked_bar, hbar (a ranking, up to 40 rows), scatter (points with x, y, label). Give every value from a tool result in this conversation. The result names a marker such as [[chart-1]]: put it on its own line in your answer where the chart belongs.",
+    description: "Draw a figure in the chat in the dashboard's style: a chart, a row of headline tiles, or a table with bars and status pills. Only the chat shows it: the dashboard itself is never changed. Pick the form by what the reader must see. A trend over days: line (area fills under it, and several area series stack). Amounts side by side: bar (columns), stacked_bar, or hbar for a ranking down the page (up to 40 rows; several series stack). Gained or lost against a plan or zero: diverging (one signed series). Two values per row, such as this launch against another: dumbbell (two series). How a whole splits into up to six parts: split (never a pie). People or units dropping through steps: funnel. How a starting figure becomes an ending one: waterfall (a total, the steps, a total). Progress against targets: meters. Two measures against each other: scatter. A grid of values, such as day by channel: heatmap. One to six headline numbers: tiles. Several things on several numbers: table, whose columns can draw a bar, a signed change, a status pill or a sparkline. Give every value from a tool result in this conversation. The result names a marker such as [[chart-1]]: put it on its own line in your answer where the figure belongs.",
     input_schema: {
       type: "object",
       properties: {
-        type: { type: "string", enum: ["line", "bar", "stacked_bar", "hbar", "scatter"] },
+        type: { type: "string", enum: CHART_TYPES },
         title: { type: "string", description: "Plain words, e.g. \"Units sold each day\"" },
         subtitle: { type: "string", description: "Unit and dates, e.g. \"Units, 3-30 Sep 2026\"" },
-        x: { type: "array", items: { type: "string" }, description: "Category labels (dates, names); not for scatter" },
+        x: { type: "array", items: { type: "string" }, description: "Labels along the chart (dates, names): line, area, bar, stacked_bar, hbar, diverging, dumbbell, split (one bar per label) and heatmap (the columns)" },
         series: {
           type: "array",
+          description: "With x. One value per x label. diverging takes one series, dumbbell two, split the parts (2 to 6)",
           items: {
             type: "object",
             properties: {
               name: { type: "string" },
               values: { type: "array", items: { type: ["number", "null"] } },
-              style: { type: "string", enum: ["actual", "target", "benchmark", "projection", "comparison", "positive", "negative"], description: "Colours it as the dashboard does: actual indigo, target grey, benchmark dotted, projection dashed" },
+              style: { type: "string", enum: ["actual", "target", "benchmark", "projection", "comparison", "muted", "positive", "negative"], description: "Colours it as the dashboard does: actual indigo, target grey, benchmark dotted, projection dashed, muted a quiet grey for context" },
             },
             required: ["name", "values"],
           },
         },
+        items: {
+          type: "array",
+          description: "tiles: {label, value, note, delta, delta_note, good}. funnel: {label, value, compare} in order. waterfall: {label, value, total} - totals first and last, steps signed between. meters: {label, value, target}",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              value: { type: ["number", "string"], description: "A number; a tile may take a few words" },
+              note: { type: "string", description: "A few quiet words under the value" },
+              format: { type: "string", enum: ["number", "percent", "euro", "units"], description: "tiles: this tile's own format" },
+              delta: { type: "number", description: "tiles: the change against something, signed" },
+              delta_format: { type: "string", enum: ["number", "percent", "euro", "units"] },
+              delta_note: { type: "string", description: "tiles: what the change is against, e.g. \"against the plan\"" },
+              good: { type: "string", enum: ["up", "down"], description: "tiles: which way is good, so the change is green or red; omit for no colour" },
+              spark: { type: "array", items: { type: "number" }, description: "tiles: a small trend line, oldest first" },
+              compare: { type: "number", description: "funnel: the same step on what it is compared with" },
+              total: { type: "boolean", description: "waterfall: a level, not a step" },
+              target: { type: "number", description: "meters" },
+            },
+            required: ["label", "value"],
+          },
+        },
+        columns: {
+          type: "array",
+          description: "table: the columns in order",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              format: { type: "string", enum: ["number", "percent", "euro", "units"], description: "How its numbers read; text cells are shown as written" },
+              as: { type: "string", enum: ["text", "bar", "delta", "diff", "status", "spark", "heat"], description: "bar: the number with a bar. delta: a signed change, coloured by good. diff: a small bar left or right of a centre line, from a signed fraction (-0.4 is 40% under). status: a pill, from a word or two or {label, tone: good|warn|bad|info|none}. spark: a small line from a list of numbers. heat: the cell shaded by its value" },
+              good: { type: "string", enum: ["up", "down"], description: "delta: which way is good" },
+              align: { type: "string", enum: ["left", "right", "center"] },
+            },
+            required: ["name"],
+          },
+        },
+        rows: { type: "array", description: "table: one array of cells per row, in column order; {section: \"label\"} makes a heading row", items: {} },
+        total_row: { type: "boolean", description: "table: the last row is a total" },
+        highlight_column: { type: "integer", description: "table: a column to stress (0 is the first)" },
         points: {
           type: "array",
           items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, label: { type: "string" }, group: { type: "string" } }, required: ["x", "y"] },
-          description: "Scatter only",
+          description: "scatter only",
         },
-        format: { type: "string", enum: ["number", "percent", "euro", "units"], description: "How y values read (percent takes fractions, 0.25 = 25%)" },
-        x_format: { type: "string", enum: ["number", "percent", "euro", "units"], description: "Scatter only" },
+        y: { type: "array", items: { type: "string" }, description: "heatmap: the rows" },
+        values: { type: "array", items: { type: "array", items: { type: ["number", "null"] } }, description: "heatmap: one row of numbers per y label" },
+        marks: { type: "array", items: { type: "object", properties: { at: { type: "string", description: "An x label" }, label: { type: "string" } }, required: ["at"] }, description: "line: up to three days to mark with an upright, e.g. today" },
+        band: { type: "object", properties: { name: { type: "string" }, low: { type: "array", items: { type: ["number", "null"] } }, high: { type: "array", items: { type: ["number", "null"] } } }, description: "line: a usual range shaded behind the lines" },
+        end_labels: { type: "boolean", description: "line: name each line at its end (up to five lines)" },
+        baseline: { type: "string", description: "diverging: what the centre line is, e.g. \"Plan\"" },
+        compare_name: { type: "string", description: "funnel: what compare is, e.g. \"Similar past launches\"" },
+        target_name: { type: "string", description: "meters: what the target is, e.g. \"Edition\"" },
+        format: { type: "string", enum: ["number", "percent", "euro", "units"], description: "How values read (percent takes fractions, 0.25 = 25%)" },
+        x_format: { type: "string", enum: ["number", "percent", "euro", "units"], description: "scatter only" },
         x_label: { type: "string" },
         y_label: { type: "string" },
+        note: { type: "string", description: "One line under the figure: a caveat the reader needs" },
         source: { type: "string", description: "Where the numbers came from, in plain words, e.g. \"Shopify orders\" or \"Meta ad spend\" (never a table name)" },
       },
       required: ["type", "title"],
