@@ -543,7 +543,10 @@ split-touch campaign utm of a draw entry on the Paid Social channel and blank on
 row. It is the name of the Meta campaign and ad set the entrant clicked, the spend feed's own
 names, and lets a release that runs an ad set per line of work credit each ad set with its
 own entries ("A line's paid ROI is read by its ad sets", below). Like every cell it
-passes the address scan before it is written.
+passes the address scan before it is written. The other tags are read where a question needs
+them, in BigQuery and aggregated in the query: the Agent and the connector both query them
+(`server/agent/bigquery.js`; CONNECTOR_GUIDE 4, "Below the channel"), which is how a
+partner, one email or post or a referring site is found within a channel (30 November 2026).
 
 The account id is still personal data (pseudonymised, GDPR art. 4(5)): the file stays under
 `sources/` (gitignored), is served by no endpoint, is rebuilt from BigQuery on every pull so an
@@ -2998,6 +3001,16 @@ Model bugs found in the sheet (the rebuild should implement the *intent*):
     for 29 releases. The ETL treats an announce on or after its own close as absent (§1.5).
     Fix upstream: clear or correct the field on those records, and have the report's clock
     ignore an announcement date later than the launch date.
+25. Email link checks are counted as visits. An email security service opens each link of a
+    partner's email as it lands, from a new device each time: a burst of one-page sessions on
+    one link within minutes, nobody signed in, the tags often scrambled letter for letter
+    (`EMAIL_CAMPAIGN` arrives as `FZBVY_DBZCBVTA`). Harland Miller · Multiple · 2026 Q4:
+    240 such sessions in 27 minutes on 27 November 2026 from the Design Museum's email
+    (source `guf effvta zhffhz`), 240 of that day's 254 Other visits, and 52 in five minutes
+    from (RED)'s of 23 November. The session export counts them, so a launch's Other visits
+    and its Other conversion rates carry them (checked 30 November 2026). Fix upstream: drop
+    sessions whose tags arrive scrambled, or bursts of single-page sessions on one link,
+    before the channel tables are built.
 
 ---
 

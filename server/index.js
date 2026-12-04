@@ -168,7 +168,8 @@ const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).ca
 
 // ---- the Agent (server/agent/, web/src/Agent.jsx): questions about the
 // data, answered through the Claude API with read-only tools over the
-// snapshots, the tables and the docs. It cannot change the dashboard.
+// snapshots, the tables, the docs and the event-level data in BigQuery
+// (aggregates only, through the connector's guard). It cannot change the dashboard.
 require("./agent").install(app, {
   ROOT, DATA, SOURCES: process.env.SOURCES_PATH, readSnapshot,
   sessionEmail: (req) => { const s = auth.sessionFrom(req); return s && s.email; },

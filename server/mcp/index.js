@@ -24,7 +24,9 @@
  *
  * Personal data: bigquery_sql runs through server/bigquery.js's query(), which
  * refuses a result with an address column, and every cell is masked for an
- * address-shaped value on the way out, as the Agent's tools do. The log line
+ * address-shaped value on the way out, as the Agent's tools do. The guard and
+ * the columns that name a person are shared with the Agent, which has the same
+ * two BigQuery tools since 30 November 2026 (server/agent/bigquery.js). The log line
  * names the tool, the rows, the bytes and the time; never the question, the
  * query, the result or the token.
  *
@@ -37,6 +39,8 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { createTools, TOOL_DEFS, mask } = require("../agent/tools");
+// the guarded query and the columns that name a person, shared with the Agent (server/agent/bigquery.js)
+const { createBigQuery, checkSql, bareSql, personalRead, typedCell, PERSONAL_COLUMN, DEFAULT_ROWS, MAX_ROWS } = require("../agent/bigquery");
 
 const SERVER = { name: "avant-arte-launch-bi", title: "Avant Arte launch data", version: "1.0.0" };
 // newest first: the version answered when a client asks for one this server does not know
@@ -47,77 +51,9 @@ const INSTRUCTIONS = "Avant Arte's launch data, read-only but for one tool (set_
   "and lists the caveats that change answers. Aggregate in the query and report counts, not people.";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-const MAX_SQL_CHARS = 20000;
-const MAX_RESULT_CHARS = 60000;    // a tool result past this is cut at a row boundary and says so
-const DEFAULT_ROWS = 200, MAX_ROWS = 1000;
-
-/* Columns that identify a person. Two checks, both against accidents rather
- * than intent (whoever holds the token reads what the service account reads):
- * a query that names one of the READ columns is refused before it runs, so an
- * alias cannot carry a name or a number out; and a result that carries a
- * PERSONAL column under its own name (a SELECT * does that) is refused when
- * its header arrives. The address itself is also refused by query(), by
- * column name and by the shape of a cell. A person inside a query is
- * aa_account_id. */
-const PERSONAL_NAMES = ["aa_account_name", "aa_account_first_name", "aa_account_username", "phone_number", "aa_account_date_of_birth",
-  "instagram_handle", "discord_username", "linkedin_profile", "web3_wallet_address", "web3_signature", "shopify_order_note"];
-const ADDRESS_NAMES = ["user_email", "shopify_customer_email", "email"];
-const PERSONAL_COLUMN = new RegExp(`^(${[...PERSONAL_NAMES, "notes", "shopify_order_name", "user_pseudo_id"].join("|")})$`, "i");
-const PERSONAL_READ = new RegExp(`\\b(${[...PERSONAL_NAMES, ...ADDRESS_NAMES].join("|")})\\b`, "gi");
-/* the personal columns a query names, outside its strings and comments */
-function personalRead(sql) {
-  const found = bareSql(String(sql || ""), true).match(PERSONAL_READ) || [];
-  return [...new Set(found.map((c) => c.toLowerCase()))];
-}
 
 const rpcError = (code, message) => Object.assign(new Error(message), { rpc: code });
 const posNum = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
-
-/* A query with its comments, string literals and quoted names blanked out, so
- * the checks below read the statement and not what is written inside a string. */
-function bareSql(sql, keepNames = false) {
-  let out = "", i = 0;
-  const n = sql.length;
-  while (i < n) {
-    const c = sql[i], two = sql.slice(i, i + 2), three = sql.slice(i, i + 3);
-    if (two === "--" || c === "#") { while (i < n && sql[i] !== "\n") i++; continue; }
-    if (two === "/*") { const end = sql.indexOf("*/", i + 2); i = end < 0 ? n : end + 2; out += " "; continue; }
-    if (three === "'''" || three === '"""') { const end = sql.indexOf(three, i + 3); i = end < 0 ? n : end + 3; out += "''"; continue; }
-    if (c === "'" || c === '"' || c === "`") {
-      let j = i + 1;
-      while (j < n && sql[j] !== c) j += sql[j] === "\\" ? 2 : 1;
-      out += c !== "`" ? "''" : keepNames ? ` ${sql.slice(i + 1, j)} ` : "x";
-      i = Math.min(n, j + 1); continue;
-    }
-    out += c; i++;
-  }
-  return out;
-}
-
-/* One read-only statement: a SELECT, or a WITH that ends in one. BigQuery has
- * no data-modifying CTE, so a statement that opens this way cannot write; the
- * token's read-only scope is the second fence. */
-function checkSql(sql) {
-  const refuse = (message) => { throw Object.assign(new Error(message), { kind: "sql-refused" }); };
-  if (typeof sql !== "string" || !sql.trim()) refuse("Give the query as sql.");
-  if (sql.length > MAX_SQL_CHARS) refuse(`That query is over ${MAX_SQL_CHARS.toLocaleString("en-GB")} characters - narrow it.`);
-  const stmt = bareSql(sql).trim().replace(/;\s*$/, "");
-  if (stmt.includes(";")) refuse("One statement at a time: remove the semicolon and what follows it.");
-  if (!/^\(*\s*(select|with)\b/i.test(stmt)) refuse("Only a SELECT (or a WITH ... SELECT) runs here: this connector reads, it does not change anything.");
-  return sql.trim().replace(/;\s*$/, "");
-}
-
-/* A cell as BigQuery typed it: numbers as numbers where they are safe ones,
- * booleans as booleans, NULL as null, text masked for an address. */
-function typedCell(v, type) {
-  if (v === "" || v === null || v === undefined) return type === "STRING" ? (v === "" ? "" : null) : null;
-  const t = String(type || "").toUpperCase();
-  if (t === "INTEGER" || t === "INT64") { const n = Number(v); return Number.isSafeInteger(n) ? n : String(v); }
-  if (t === "FLOAT" || t === "FLOAT64" || t === "NUMERIC" || t === "BIGNUMERIC") { const n = Number(v); return Number.isFinite(n) ? n : String(v); }
-  if (t === "BOOLEAN" || t === "BOOL") return v === true || v === "true";
-  if (typeof v === "object") return mask(JSON.stringify(v));   // a RECORD or an ARRAY, as BigQuery nests it
-  return mask(String(v));
-}
 
 function install(app, opts = {}) {
   const { ROOT, DATA, SOURCES, readSnapshot } = opts;
@@ -240,104 +176,8 @@ function install(app, opts = {}) {
   }
 
   // ------------------------------------------------------------ BigQuery
-  // a table's columns for an hour: the tables are described by name (bq.tableInfo), since
-  // the account is granted tables one by one and cannot list the dataset
-  const described = new Map();
-  async function describe(token, name, refresh) {
-    const key = String(name).toLowerCase();
-    const hit = described.get(key);
-    if (!refresh && hit && Date.now() - hit.at < 3600 * 1000) return hit.info;
-    const info = await bq.tableInfo(token, name);
-    described.set(key, { at: Date.now(), info });
-    return info;
-  }
-  async function bigqueryTables({ table, refresh } = {}) {
-    const sa = bq.configured();
-    if (!sa) throw new Error("BigQuery is not configured on this server.");
-    const token = await accessToken(sa, "bigquery");
-    if (table) {
-      const t = await describe(token, table, !!refresh);
-      const personal = t.columns.map((c) => c.name).filter((n) => PERSONAL_COLUMN.test(n) && !t.address.includes(n));
-      return {
-        table: `${t.project}.${t.dataset}.${t.id}`, kind: t.type, rows: t.rows, modified: t.modified,
-        scan: t.partitioned ? "partitioned: filter on the partition column" : "not partitioned: a query scans every row of the columns it names, so name only the columns it needs",
-        columns: t.columns.map((c) => `${c.name} ${c.type}`),
-        neverReturn: t.address.length || personal.length ? [...t.address, ...personal] : undefined,
-        note: t.address.length || personal.length ? "The neverReturn columns identify a person: use them inside a query to count or join if you must, never in its result." : undefined,
-      };
-    }
-    const tables = await Promise.all(bq.KNOWN_TABLES.map(async (name) => {
-      try {
-        const t = await describe(token, name, !!refresh);
-        return { table: `${t.dataset}.${t.id}`, kind: t.type, rows: t.rows, modified: t.modified, columns: t.columns.length };
-      } catch (e) {
-        return { table: name, error: mask(String(e.message || e)).slice(0, 160) };
-      }
-    }));
-    return {
-      project: bq.PROJECT, tables,
-      next: "Call bigquery_tables with table for a table's columns. A table not listed here can be described by name too, if the connector has been granted it.",
-    };
-  }
-
-  let running = 0;
-  async function bigquerySql({ sql, max_rows: maxRows } = {}) {
-    const text = checkSql(sql);
-    const reads = personalRead(text);
-    if (reads.length) {
-      throw Object.assign(new Error(`That query reads columns that identify a person (${reads.join(", ")}). This connector reports counts, not people: join and count on aa_account_id, and leave those columns out.`), { kind: "person-refused" });
-    }
-    const sa = bq.configured();
-    if (!sa) throw new Error("BigQuery is not configured on this server.");
-    if (running >= CONCURRENCY) throw new Error("Several queries are already running - try again in a few seconds.");
-    const cap = Math.max(1, Math.min(MAX_ROWS, Math.floor(Number(maxRows)) || DEFAULT_ROWS));
-    let header = [], types = [], size = 0, cut = false;
-    const rows = [];
-    running += 1;
-    let r;
-    try {
-      const token = await accessToken(sa, "bigquery");
-      r = await bq.query(token, text, {}, {
-        pageRows: Math.min(1000, cap), maxRows: cap, maxBytesBilled: MAX_BYTES, maxWaitMs: WAIT_MS,
-        onHeader: (h, fields) => {
-          const personal = h.filter((c) => PERSONAL_COLUMN.test(c));
-          if (personal.length) throw Object.assign(new Error(personal.join(", ")), { personal: true });
-          header = h; types = (fields || []).map((f) => (f.mode === "REPEATED" ? "ARRAY" : f.type));
-        },
-        onRows: (page) => {
-          for (const raw of page) {
-            if (cut) return;
-            const row = raw.map((v, i) => typedCell(v, types[i]));
-            size += JSON.stringify(row).length + 1;
-            if (size > MAX_RESULT_CHARS && rows.length) { cut = true; return; }
-            rows.push(row);
-          }
-        },
-      });
-    } catch (e) {
-      if (e instanceof bq.PiiDetected) {
-        throw Object.assign(new Error("That result has an email address column or value, which does not leave BigQuery through this connector. Count or group instead (under a column name that is not an email field), or join on aa_account_id and leave the address out."), { kind: "address-refused" });
-      }
-      if (e && e.personal) {
-        throw Object.assign(new Error(`That result names people (${e.message}). This connector reports counts, not people: count or group instead, and leave those columns out of the result.`), { kind: "person-refused" });
-      }
-      const m = String(e.message || e);
-      if (/bytes billed|bytesBilledLimitExceeded|exceeded limit for bytes billed/i.test(m)) {
-        throw Object.assign(new Error(`That query would scan more than ${Math.round(MAX_BYTES / 1e9)} GB. Select fewer columns or a narrower date range.`), { kind: "over-bytes" });
-      }
-      if (e && !e.kind && /^BigQuery \d/.test(m)) e.kind = "bigquery-refused";   // a mistake in the SQL, as BigQuery words it
-      throw e;
-    } finally {
-      running -= 1;
-    }
-    const total = Number.isFinite(r.total) ? r.total : rows.length;
-    const out = {
-      columns: header, rows, rowsReturned: rows.length, rowsInResult: total,
-      scanned: `${(r.bytes / 1e9).toFixed(2)} GB${r.cached ? " (cached)" : ""}`,
-    };
-    if (rows.length < total) out.truncated = `Showing ${rows.length} of ${total} rows: aggregate further, add a filter or an ORDER BY with LIMIT, or raise max_rows (to ${MAX_ROWS} at most).`;
-    return { out, stats: `rows=${rows.length}/${total} gb=${(r.bytes / 1e9).toFixed(2)}${r.cached ? " cached" : ""}` };
-  }
+  // the guarded query and the tables' columns (server/agent/bigquery.js), with the connector's limits
+  const bigquery = createBigQuery({ bq, accessToken, via: "this connector", maxBytes: MAX_BYTES, waitMs: WAIT_MS, concurrency: CONCURRENCY });
 
   async function run(name, input) {
     const i = input && typeof input === "object" && !Array.isArray(input) ? input : {};
@@ -348,8 +188,8 @@ function install(app, opts = {}) {
       case "describe_table": return { out: tools.describeTable(i) };
       case "query_table": return { out: tools.queryTable(i) };
       case "read_docs": return { out: tools.readDocs(i) };
-      case "bigquery_tables": return { out: await bigqueryTables(i) };
-      case "bigquery_sql": return bigquerySql(i);
+      case "bigquery_tables": return bigquery.tables(i);
+      case "bigquery_sql": return bigquery.sql(i);
       case "set_works": return { out: await setWorks(i), stats: `release=${String(i.id || "").replace(/[^a-z0-9_]/g, "").slice(0, 60)} works=${Array.isArray(i.works) ? i.works.length : 0} ticked=${i.ticked === true}` };
       default: throw rpcError(-32602, `Unknown tool: ${name}`);
     }
