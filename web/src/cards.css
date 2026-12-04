@@ -268,3 +268,14 @@ button.plan-r:focus-visible { outline: 2px solid var(--ind); outline-offset: 2px
 /* the launch page's two switches, at the right of its chips: which method the targets come from, and what the cards are read against */
 .cmps { display: inline-flex; align-items: center; gap: 18px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .cmps .cmp { margin-left: 0; }
+
+/* Paid by day: the Paid ROI chart's numbers as a table (4 December 2026) */
+.stt.pd { min-width: 0; }
+.stt.pd th, .stt.pd td { text-align: right; padding: 0 0 0 8px; }
+.stt.pd th:first-child, .stt.pd td:first-child { text-align: left; padding: 0; }
+.stt.pd td { height: 38px; }
+.stt.pd td.bad { color: var(--red); }
+.stt.pd tr.tot td { font-weight: 500; background: #f7f7f9; border-bottom: 1px solid #e2e2e6; }
+.stt.pd tr.part td { color: #a0a0a4; }
+.pd-more { align-self: flex-start; background: none; border: 0; padding: 4px 0; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.pd-more:hover { color: var(--ink); }

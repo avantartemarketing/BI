@@ -27,6 +27,7 @@ import AdsetEntries from "./modules/AdsetEntries.jsx";
 import ChannelsVsTargets from "./modules/ChannelsVsTargets.jsx";
 import Waterfall from "./modules/Waterfall.jsx";
 import PaidRoi from "./modules/PaidRoi.jsx";
+import PaidDaily from "./modules/PaidDaily.jsx";
 import SellThroughClose from "./modules/SellThroughClose.jsx";
 import SellThrough from "./modules/SellThrough.jsx";
 import SellThroughTable from "./modules/SellThroughTable.jsx";
@@ -106,6 +107,7 @@ export default function Overview({ snap, base, actions, vs, horizon, onSetup, on
             <Sect icon={<Euro />}>{paidHead(l.name, (l.snap.line || {}).adsets || l.adsets)}</Sect>
             <PaidRoi snap={l.snap} horizon={horizon} />
             <SpendLevels snap={l.snap} />
+            <PaidDaily snap={l.snap} />
             {l.snap.paid.adsetEntries && <AdsetEntries snap={l.snap} />}
           </React.Fragment>
         )) : paidOn && (
@@ -113,6 +115,7 @@ export default function Overview({ snap, base, actions, vs, horizon, onSetup, on
             <Sect icon={<Euro />}>{snap.line && snap.line.name ? paidHead(snap.line.name, snap.line.adsets) : "Paid"}</Sect>
             <PaidRoi snap={snap} horizon={horizon} />
             {levelsOn && <SpendLevels snap={snap} />}
+            <PaidDaily snap={snap} />
             {snap.paid.adsetEntries && <AdsetEntries snap={snap} />}
           </>
         )}
