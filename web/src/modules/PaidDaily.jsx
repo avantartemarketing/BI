@@ -29,7 +29,10 @@ export default function PaidDaily({ snap }) {
   const entryWord = tl ? (paid.unit === "sale" ? "Sales" : "Signups") : "Draw entries";
   const perWord = tl ? (paid.unit === "sale" ? "Cost per sale" : "Cost per signup") : "Cost per entry";
   const roiOk = tl ? !!paid.roiReadable : snap.targeted !== false;
-  const artistOn = roiOk && !!paid.artist && (paid.artist.budgetShare ?? 0) > 0;
+  // the artist's ROI always has its column; it reads a dash where the artist carries none of the spend
+  const artistOn = roiOk;
+  const art = paid.artist || {};
+  const artistWhy = !paid.artist ? "No artist reading in this snapshot yet" : !((art.budgetShare ?? 0) > 0) ? "The artist carries none of the paid spend, so there is no artist ROI" : !((art.profitPerUnit ?? 0) > 0) ? "No artist profit per unit on the Targets tab yet" : null;
   const target = roiOk ? paid.roiTarget ?? null : null;
   // from the first day with spend: the quiet days before paid began say nothing
   const first = daily.findIndex((d) => (d.spend ?? 0) > 0);
@@ -51,10 +54,10 @@ export default function PaidDaily({ snap }) {
       <tr key={d.date} className={part ? "part" : ""} title={part ? "So far today: the day's ROI reads once it is full" : undefined}>
         <td>{dayName(d.date)}{part ? <span className="code"> so far</span> : null}</td>
         {roiOk && (none || part ? <td className="dim">–</td> : roiCell(d.roi1, true))}
-        {artistOn && (none || part ? <td className="dim">–</td> : roiCell(d.roiArtist1, false))}
+        {artistOn && (none || part ? <td className="dim">–</td> : roiCell(artistWhy ? null : d.roiArtist1, false))}
         <td className={none && !e ? "dim" : ""}>{fmt(e)}</td>
         <td className={none ? "dim" : ""}>{none ? "–" : fmtMoney(s, 0)}</td>
-        <td className={none ? "dim" : ""}>{none ? "–" : e > 0 ? fmtMoney(s / e, 2) : "No entries"}</td>
+        <td className={none ? "dim" : ""}>{none ? "–" : e > 0 ? fmtMoney(s / e, 2) : "N/A"}</td>
       </tr>
     );
   };
@@ -63,17 +66,18 @@ export default function PaidDaily({ snap }) {
     <Card title="Paid by day" aria={`Paid by day: ${fmt(entries)} ${entryWord.toLowerCase()} from ${fmtMoney(spend, 0)} of paid spend`}>
       <div className="stt-wrap">
         <table className="stt pd">
+          <colgroup><col style={{ width: "22%" }} />{Array.from({ length: 3 + (roiOk ? 1 : 0) + (artistOn ? 1 : 0) }, (_, i) => <col key={i} />)}</colgroup>
           <thead><tr>
             <th>Day</th>
             {roiOk && <th title={has(target) ? `Green at or over the target ROI of ${fmt(target, 1)}, red under it` : undefined}>AA ROI</th>}
-            {artistOn && <th>Artist ROI</th>}
+            {artistOn && <th title={artistWhy || "The artist's return on their share of the spend"}>Artist ROI</th>}
             <th>{entryWord}</th><th>Ad spend</th><th>{perWord}</th>
           </tr></thead>
           <tbody>
             <tr className="tot" title="Paid only: the entries that came from paid ads and the paid spend, since paid began">
               <td>Paid total</td>
               {roiOk && roiCell(paid.cumRoi, true)}
-              {artistOn && roiCell(paid.artist.cumRoi, false)}
+              {artistOn && roiCell(artistWhy ? null : art.cumRoi, false)}
               <td>{fmt(entries)}</td>
               <td>{fmtMoney(spend, 0)}</td>
               <td>{entries > 0 ? fmtMoney(spend / entries, 2) : "–"}</td>
