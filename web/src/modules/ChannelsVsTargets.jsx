@@ -8,7 +8,9 @@
  * and benchmark (docs 5.4, 9). The card's menu swaps the units scale for
  * every channel against its own target on one 100% line. A release with no
  * targets shows the units alone. The columns take 0.4 of their slot, so six
- * groups stand a little wider than five did at the chart's 0.32 (12 November 2026). */
+ * groups stand a little wider than five did at the chart's 0.32 (12 November 2026). Under
+ * each channel's name, its share of all units (to date, or projected at close), in indigo, as the
+ * team's sheet shows it; the tooltip adds the reference's own split (4 December 2026). */
 import React, { useState } from "react";
 import { Card, Head, vsDelta } from "../ui.jsx";
 import { ColChart, niceAxis, kfmt, COL, sw, ol } from "../charts.jsx";
@@ -46,6 +48,8 @@ export default function ChannelsVsTargets({ snap, vs = "target", horizon = "toda
   const ax = pct ? { ymax: Math.max(100, Math.ceil(top / 50) * 50), ticks: [0, 50, 100, 150, 200, 250, 300].filter((t) => t <= Math.max(100, Math.ceil(top / 50) * 50)) } : niceAxis(top);
   const total = base.reduce((a, r) => a + r.bar, 0), totalT = base.reduce((a, r) => a + r.target, 0);
   const when = today ? "today" : "at close";
+  const share = (v, t) => (t > 0 ? `${Math.round((v / t) * 100)}%` : "");
+  const shares = planStart ? null : base.map((r) => share(r.bar, total));
   const title = `${W.Unit} by channel`;
   const menu = targeted ? [
     { label: W.Unit, radio: true, checked: !pct, onClick: () => setScale("units") },
@@ -58,7 +62,7 @@ export default function ChannelsVsTargets({ snap, vs = "target", horizon = "toda
         deltas={[targeted && !planStart ? vsDelta(total, totalT, refWord, `${fmt(total)} ${W.unit} ${today ? "to date" : "projected"} against the ${fmt(totalT)} ${refWord} ${when}`) : null]}
         tip={targeted ? undefined : "No targets set: units only"} />
       <ColChart H={250} L={pct ? 36 : 30} gw={0.4} ymax={ax.ymax} yticks={ax.ticks} yfmt={pct ? (t) => `${t}%` : kfmt}
-        cats={base.map((r) => SHORT[r.key] || r.name)} rows={data} refName={RefName}
+        cats={base.map((r) => SHORT[r.key] || r.name)} rows={data} refName={RefName} sub={total > 0 ? shares : null}
         title={(i) => `${base[i].name}, ${when}`}
         tipRows={(i) => {
           const r = base[i];
@@ -66,6 +70,7 @@ export default function ChannelsVsTargets({ snap, vs = "target", horizon = "toda
           return [
             { n: over ? (today ? `To date, over ${refWord}` : `Projected, over ${refWord}`) : today ? "To date" : "Projected", v: unit(r.bar), k: sw(COL.IND) },
             ...(targeted ? [{ n: off.has(r.key) ? "Not in plan" : RefName, v: off.has(r.key) ? "no target, no benchmark" : unit(r.target) + diff(r.bar, r.target), k: ol() }] : []),
+            ...(total > 0 && !planStart ? [{ n: "Share of all " + W.unit, v: share(r.bar, total) + (targeted && totalT > 0 ? `  (${refWord} ${share(r.target, totalT)})` : ""), k: { width: 8, flex: "0 0 8px" } }] : []),
             ...(r.parts.length > 1 ? r.parts.map((p) => ({ n: p.name, v: unit(p.value), k: { width: 8, flex: "0 0 8px" } })) : []),
           ];
         }}
