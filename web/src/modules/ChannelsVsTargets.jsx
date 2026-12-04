@@ -50,6 +50,11 @@ export default function ChannelsVsTargets({ snap, vs = "target", horizon = "toda
   const when = today ? "today" : "at close";
   const share = (v, t) => (t > 0 ? `${Math.round((v / t) * 100)}%` : "");
   const shares = planStart ? null : base.map((r) => share(r.bar, total));
+  // organic is every channel but Paid, as the team's sheet splits it
+  const paidA = base.filter((r) => r.key === "paid").reduce((a, r) => a + r.bar, 0);
+  const paidT = base.filter((r) => r.key === "paid").reduce((a, r) => a + r.target, 0);
+  const split = !planStart && total > 0 ? `Organic ${share(total - paidA, total)} · Paid ${share(paidA, total)}` : null;
+  const splitTip = split && targeted && totalT > 0 ? `${RefName}: organic ${share(totalT - paidT, totalT)}, paid ${share(paidT, totalT)}` : undefined;
   const title = `${W.Unit} by channel`;
   const menu = targeted ? [
     { label: W.Unit, radio: true, checked: !pct, onClick: () => setScale("units") },
@@ -60,7 +65,7 @@ export default function ChannelsVsTargets({ snap, vs = "target", horizon = "toda
     <Card title={title} menu={menu} aria={`${title} against ${refWord} ${when}`}>
       <Head v={fmt(planStart ? totalT : total)} u={planStart ? `${W.unit} in the plan` : W.unit}
         deltas={[targeted && !planStart ? vsDelta(total, totalT, refWord, `${fmt(total)} ${W.unit} ${today ? "to date" : "projected"} against the ${fmt(totalT)} ${refWord} ${when}`) : null]}
-        tip={targeted ? undefined : "No targets set: units only"} />
+        tip={targeted ? undefined : "No targets set: units only"} aside={split} asideTip={splitTip} />
       <ColChart H={250} L={pct ? 36 : 30} gw={0.4} ymax={ax.ymax} yticks={ax.ticks} yfmt={pct ? (t) => `${t}%` : kfmt}
         cats={base.map((r) => SHORT[r.key] || r.name)} rows={data} refName={RefName} sub={total > 0 ? shares : null}
         title={(i) => `${base[i].name}, ${when}`}
