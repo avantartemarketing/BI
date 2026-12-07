@@ -17,7 +17,7 @@
 import React, { useState } from "react";
 import { Card, Head, Seg, useBoxSize } from "../ui.jsx";
 import { LineChart, niceAxis, COL, lk, sw, Keys } from "../charts.jsx";
-import { fmt, fmtMoney, dayLabel } from "../format.mjs";
+import { fmt, fmtMoney, dayLabel, windowDate, fmtDay } from "../format.mjs";
 import { wordsOf, hourClock } from "../vocab.mjs";
 import { stepTicks, stepOf } from "./clock.mjs";
 
@@ -93,6 +93,7 @@ export default function PaidRoi({ snap }) {
   const short = win === "1d";
   const winLabel = hours ? (short ? "1h" : "6h") : short ? "1d" : "3d";
   const winWords = hours ? (short ? "last hour" : "last 6 hours") : short ? "last full day" : "last 3 days";
+  const winWordsShort = hours ? (short ? "1 hour" : "6 hours") : short ? "1 day" : "3 days";
   const winShort = hours ? (short ? "L1H" : "L6H") : short ? "L1D" : "L3D";
   const P = party === "artist"
     ? { label: "Artist", key: short ? "roiArtist1" : "roiArtist", key3: "roiArtist", cum: artist.cumRoi, recent: short ? artist.l1dRoi : artist.l3dRoi,
@@ -223,7 +224,7 @@ export default function PaidRoi({ snap }) {
       <div ref={ref} style={{ position: "relative", marginTop: "auto" }}>
         <SpendBars W={boxW} bars={[...pts.filter((p) => p.spend > 0).map((p) => ({ i: p.s, v: p.spend, partial: p.partial })), ...aheadBars]} n={n} top={spendTop} />
         <div style={{ position: "relative" }}>
-          <LineChart H={H} L={L} R={R} T={T} B={B} n={n} ymax={ax.ymax} yticks={ax.ticks} yfmt={(t) => (roiOk ? `${tick(t)}×` : `€${tick(t)}`)} xticks={stepTicks(snap, of)}
+          <LineChart H={H} L={L} R={R} T={T} B={B} n={n} ymax={ax.ymax} yticks={ax.ticks} yfmt={(t) => (roiOk ? tick(t) : `€${tick(t)}`)} xticks={stepTicks(snap, of)}
             marks={complete ? [] : [today]} noLegend
             series={[
               ...(has(P.target) && roiOk ? [{ name: "Target", color: COL.DARK, w: 1.5, da: "4 4", vals: Array.from({ length: n }, () => P.target) }] : []),
@@ -231,16 +232,22 @@ export default function PaidRoi({ snap }) {
               ...(hasLine ? [{ name: lineName, color: COL.IND, w: 2, vals: lineVals }] : []),
             ]}
             dotAt={(i) => (has(lineVals[i]) ? lineVals[i] : has(projVals[i]) ? projVals[i] : null)}
-            title={(i) => dayLabel(snap, i, true) + (!complete && i === today ? ", today" : "") + (byStep.get(i) && byStep.get(i).partial ? " · so far today" : "")}
+            title={(i) => {
+              // the date, and on the right a short note: today so far, today, or the day of the campaign
+              const d = windowDate(snap, i);
+              const partial = byStep.get(i) && byStep.get(i).partial;
+              const note = !complete && i === today ? (partial ? "Today so far" : "Today") : `${hours ? "Hour" : "Day"} ${i}`;
+              return d && !hours ? [fmtDay(d, true), note] : [dayLabel(snap, i, true), !complete && i === today ? note : ""];
+            }}
             rows={(i) => {
               const p = byStep.get(i);
               const out = [];
-              if (has(lineVals[i])) out.push({ n: roiOk ? `${P.label} ROI (${winLabel})` : `€ per ${unitWord} (${winLabel})`, v: roiOk ? `${fmt(lineVals[i], 2)}×` : fmtMoney(lineVals[i], 2), k: lk(COL.IND) });
-              else if (has(projVals[i])) out.push({ n: "ROI ahead", v: `${fmt(projVals[i], 2)}×`, k: lk(COL.IND, "dashed") });
-              if (has(P.target) && roiOk) out.push({ n: "Target", v: `${fmt(P.target, 2)}×`, k: lk(COL.DARK, "dashed") });
+              if (has(lineVals[i])) out.push({ n: roiOk ? `${party === "artist" ? "Artist ROI" : "ROI"}, ${winWordsShort}` : `€ per ${unitWord}, ${winWordsShort}`, v: roiOk ? fmt(lineVals[i], 2) : fmtMoney(lineVals[i], 2), k: lk(COL.IND) });
+              else if (has(projVals[i])) out.push({ n: "ROI ahead", v: fmt(projVals[i], 2), k: lk(COL.IND, "dashed") });
+              if (has(P.target) && roiOk) out.push({ n: "Target", v: fmt(P.target, 2), k: lk(COL.DARK, "dashed") });
               if (p) out.push({ n: "Spend", v: fmtMoney(p.spend, 0), k: sw(COL.TRACK) });
               else if (i > today && schedByStep.has(i)) out.push({ n: "Spend ahead", v: schedByStep.get(i) > 0 ? fmtMoney(schedByStep.get(i), 0) : "nothing: paid stops", k: aheadKey });
-              if (p && has(p.entries)) out.push({ n: tl ? `Paid ${V.unit}` : "Entries", v: fmt(p.entries), k: { width: 8, flex: "0 0 8px" } });
+              if (p && has(p.entries)) out.push({ n: tl ? "Conversions" : "Entries", v: fmt(p.entries), k: { width: 12, flex: "0 0 12px" } });
               if (fullByStep.has(i)) out.push({ n: "Full from this day", v: fullByStep.get(i).join(", "), k: { width: 8, flex: "0 0 8px" } });
               return out;
             }}

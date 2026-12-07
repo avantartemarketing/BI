@@ -79,7 +79,8 @@ export function Frame({ o, paths, labs, hits, tip, legend, dot, aria, setHover, 
         </div>
         {tip.on && (
           <div className="tip" style={tip.s}>
-            <div className="tt">{tip.title}</div>
+            {/* a title as [name, note]: the note sits on the right, in grey */}
+            <div className="tt">{Array.isArray(tip.title) ? <>{tip.title[0]}{tip.title[1] ? <span className="ta">{tip.title[1]}</span> : null}</> : tip.title}</div>
             {tip.rows.map((r, i) => <div className="tr" key={i}><span style={r.k && typeof r.k === "object" ? r.k : undefined} />{r.n}<b>{r.v}</b></div>)}
           </div>
         )}
