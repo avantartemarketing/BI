@@ -11,7 +11,8 @@
  * window, so on Today the reference is scaled to the share of the window's
  * sales the pace curve expects by now (sales.expectedNow over unitsTarget,
  * bmNow over bmUnits); at the close it is the full rate. Each column's
- * actual rate is printed under its name. A snapshot built before the
+ * actual rate is printed under its name. Teal, not the indigo of units: a
+ * rate, set apart from the sales cards. A snapshot built before the
  * conversions were carried shows nothing. */
 import React from "react";
 import { Card, Head, vsDelta } from "../ui.jsx";
@@ -74,12 +75,12 @@ export default function TLSignupConversion({ snap, vs = "target", horizon = "tod
         <span className="hs" style={{ marginLeft: "auto" }}>{`${fmt(tot.orders)} of ${fmt(tot.signups)} signups`}</span>
       </Head>
       <ColChart H={250} L={36} gw={0.5} ymax={ymax} yticks={ticks} yfmt={(t) => `${t}%`}
-        cats={cols.map((c) => c.name)} rows={rows} refName={RefName} sub={cols.map((c) => (has(c.rate) ? pct(c.rate) : ""))}
+        cats={cols.map((c) => c.name)} rows={rows} refName={RefName} color={COL.TEAL} sub={cols.map((c) => (has(c.rate) ? pct(c.rate) : ""))}
         title={(i) => `${cols[i].name}, ${when}`}
         tipRows={(i) => {
           const c = cols[i];
           return [
-            { n: "Ordered", v: pct(c.rate), k: sw(COL.IND) },
+            { n: "Ordered", v: pct(c.rate), k: sw(COL.TEAL) },
             ...(has(c.ref) ? [{ n: `${RefName} ${when}`, v: pct(c.ref), k: ol() }] : []),
             ...(today && has(c.full) ? [{ n: `${RefName} by the close`, v: pct(c.full), k: { width: 8, flex: "0 0 8px" } }] : []),
             { n: "Signups", v: fmt(c.signups), k: { width: 8, flex: "0 0 8px" } },

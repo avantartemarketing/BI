@@ -23,6 +23,7 @@ export const COL = {
   GREY: "#a1a1aa", SOFT: "#d9d9de", TRACK: "#ededf0", TARGET: "#e8e8eb", TINT: "#f7f7f9", ORANGE: "#e8915a", GRID: "#f0f0f2",
   INK: "#1b1b1c", MUTED: "#8a8a8e", DARK: "#71717a", HOVER: "#f4f4f6",
   GREEN: "#0f7052", RED: "#b8461d", AMBER: "#8a5f00",
+  TEAL: "#1f8a85",   // a rate rather than a count (signup to order), set apart from the indigo of units
 };
 
 /* legend and readout swatches: a square of a colour, a dotted outline on a tint
@@ -154,10 +155,10 @@ export function LineChart({ H = 250, L = 36, R = 8, T = 10, B = 26, n, ymax, ymi
  * pale bar in the legend: the target, or the benchmark when the page reads
  * against it (and then the dotted mark is left out). */
 export function ColChart({ H = 250, L = 30, R = 4, T = 10, B = 26, gw = 0.32, ymax, yticks = [], yfmt = String, cats, rows,
-  title, tipRows, aria = "", legend: legendIn, refName = "Target", fallbackW, sub }) {
+  title, tipRows, aria = "", legend: legendIn, refName = "Target", fallbackW, sub, color = COL.IND }) {
   const [ref, W] = useW(fallbackW);
   const [hover, setHover] = useState(null);
-  // sub: an optional second line under each category name (a share of the total, say), in indigo
+  // sub: an optional second line under each category name (a share of the total, say), in the bars' colour
   if (sub) { H += 18; B += 18; }
   const o = { W, H, L, R, T, B };
   const n = cats.length, slot = (W - L - R) / n, bw = slot * gw;
@@ -182,15 +183,15 @@ export function ColChart({ H = 250, L = 30, R = 4, T = 10, B = 26, gw = 0.32, ym
     if (a > 0) fil += topBar(x0, y(a), bw, Math.max(y(0) - y(a), 1), 3);
     if (b != null && b > 0) bm += `M${(x0 - pad - 4).toFixed(1)} ${y(b).toFixed(1)}H${(x0 + bw + pad + 4).toFixed(1)}`;
   });
-  paths.push({ d: tnt, fl: COL.TINT }); paths.push({ d: out, st: COL.GREY, sw: 1.5, da: "0 3.5" }); paths.push({ d: fil, fl: COL.IND });
+  paths.push({ d: tnt, fl: COL.TINT }); paths.push({ d: out, st: COL.GREY, sw: 1.5, da: "0 3.5" }); paths.push({ d: fil, fl: color });
   paths.push({ d: bm, st: COL.INK, sw: 2, da: "1 4" });
   cats.forEach((c, i) => labs.push(labX(o, c, L + slot * i + slot / 2, H - B + 9)));
-  if (sub) sub.forEach((t, i) => { if (t) labs.push(labX(o, t, L + slot * i + slot / 2, H - B + 27, { color: COL.IND, fontWeight: 600 })); });
+  if (sub) sub.forEach((t, i) => { if (t) labs.push(labX(o, t, L + slot * i + slot / 2, H - B + 27, { color, fontWeight: 600 })); });
   for (let i = 0; i < n; i++) hits.push({ s: box(o, L + slot * i, 0, slot, H - B), e: () => setHover(i) });
   const tip = hover == null ? noTip : tipAt(o, L + slot * hover + slot / 2, title ? title(hover) : cats[hover], tipRows ? tipRows(hover) : []);
   const anyT = rows.some((r) => r[2] > 0), anyB = rows.some((r) => r[3] != null && r[3] > 0);
   const legend = legendIn || [
-    { n: "Actual", k: sw(COL.IND) },
+    { n: "Actual", k: sw(color) },
     ...(anyT ? [{ n: refName, k: ol() }] : []),
     ...(anyB ? [{ n: "Benchmark", k: lk(COL.INK, "dotted") }] : []),
   ];
