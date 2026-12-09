@@ -2942,10 +2942,24 @@ def le_blocks(cx: dict) -> dict:
 
     # ---- paid: the pacing figures the paid cards read, and the daily cost series
     sp = cx.get("sp")
+    # inside the window the ROI reads the launch-window campaign alone (its name
+    # says Purchases), from the hour it starts: the public open when it starts
+    # on that day, else the start of its first day of spend. The signup
+    # campaign is read apart, as the pre-launch ROI below (9 December 2026)
+    sp_all, win_from = sp, None
+    if in_window and sp is not None and len(sp):
+        is_buy = sp["campaign_name"].astype(str).str.lower().str.contains("purchase")
+        sp = sp[is_buy]
+        first = sp.loc[sp["spend"] > 0, "day"].min() if len(sp) else None
+        if first is not None and not pd.isna(first):
+            win_from = d["open"] if first == d["open"].date() else datetime.combine(first, datetime.min.time(), tzinfo=d["sales_open"].tzinfo)
+            win_from = max(win_from, d["sales_open"])
     paid_now = next((c["now"] for c in channels if c["key"] == "paid"), 0.0)
     by_day_spend = sp.groupby("day")["spend"].sum() if sp is not None and len(sp) else pd.Series(dtype=float)
     if frame is not None and len(frame) and "group" in frame.columns:
         pf = frame[frame["group"] == "paid"]
+        if in_window and "ts" in pf.columns:
+            pf = pf[pf["ts"] >= pd.Timestamp(win_from)] if win_from is not None else pf.iloc[0:0]
         key_day = pf["day"] if "day" in pf.columns else pf["ts"].dt.date
         paid_by_day = pf.groupby(key_day)[measure_col].sum() if len(pf) else pd.Series(dtype=float)
     else:
@@ -2990,6 +3004,25 @@ def le_blocks(cx: dict) -> dict:
     l3d_cost, l1d_cost = (last_full["cost3"] if last_full else None), (last_full["cost1"] if last_full else None)
     cum_roi = roi_at(value, share, tot_spend, tot_got)
     cum_roi_a = roi_at(a_value, a_share, tot_spend, tot_got) if a_ok else None
+    # the pre-launch ROI, inside the window: the signup campaign's whole spend
+    # against what its paid signups have bought so far (the paid signups who
+    # have ordered, at the window's pieces per order, each piece worth a paid
+    # sale), so it rises through the window as they convert
+    prelaunch = None
+    if in_window and sp_all is not None and len(sp_all):
+        su_sp = sp_all[~sp_all["campaign_name"].astype(str).str.lower().str.contains("purchase")]
+        su_spend = float(su_sp["spend"].sum()) if len(su_sp) else 0.0
+        pg = next((g for g in ((snap.get("signups") or {}).get("byGroup") or []) if g.get("key") == "paid"), {})
+        p_su, p_conv = float(pg.get("now") or 0.0), _num(pg.get("converted"))
+        ppo = _num((cx.get("sales") or {}).get("piecesPerOrder")) or _num(pv.get("purchases_per_order"))
+        v_sale, a_v_sale = _num(pv.get("value_per_sale")), _num(pv.get("artist_value_per_sale"))
+        if su_spend > 0 and p_conv is not None and ppo:
+            pieces = p_conv * ppo
+            prelaunch = {"spend": round(su_spend, 2), "campaigns": sorted(su_sp["campaign_name"].astype(str).unique().tolist()),
+                         "signups": round(p_su, 1), "converted": round(p_conv, 1), "rate": (p_conv / p_su) if p_su > 0 else None,
+                         "piecesPerOrder": ppo, "pieces": round(pieces, 1),
+                         "roi": round(pieces * v_sale / (su_spend * share), 3) if (roi_ok and v_sale) else None,
+                         "roiArtist": round(pieces * a_v_sale / (su_spend * a_share), 3) if (roi_ok and a_v_sale and a_share > 0) else None}
     # the forward path: the LE's cost path (docs §7) on the panel's priors, or
     # the campaign's own fit once it has the days - the trailing price rising
     # with the spend so far and the day's budget, read at today's spend over
@@ -3024,7 +3057,8 @@ def le_blocks(cx: dict) -> dict:
             decline = {"start": last_full["roi"], "dailyFactor": round((1 / mult[-1]) ** (1 / len(mult)), 4) if mult and mult[-1] > 0 else None}
             if a_ok and last_full.get("roiArtist") is not None:
                 roi_path_a = [{"date": fd.isoformat(), "roi": round(last_full["roiArtist"] / f, 3)} for fd, f in zip(future, mult)]
-    paid_extra = {"spendToDate": round(float(spend_to_date), 2), "spendBudget": budget, "paidStartDays": 0, "unitsToDate": paid_now,
+    paid_extra = {"prelaunch": prelaunch, "windowCampaignFrom": _iso(win_from) if win_from is not None else None,
+                  "spendToDate": round(float(spend_to_date), 2), "spendBudget": budget, "paidStartDays": 0, "unitsToDate": paid_now,
                   "benchmarkBudget": (float(bm_by.get("paid") or 0.0) * cost) if (has_bm and cost) else None,
                   "unit": "signup" if not in_window else "sale", "costPlan": cost, "costPlanSource": cost_src,
                   "costBm": profile.get("cost_per_signup" if not in_window else "cost_per_sale") or None,

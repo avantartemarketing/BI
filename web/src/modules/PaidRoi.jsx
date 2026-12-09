@@ -13,7 +13,10 @@
  * the switch reads 6h/1h. Without targets the head is the cost per
  * converting entry, which needs no profit split. The working behind the
  * head is on its hover. Points sit on campaign day N (date less the
- * announce); the as-of day so far is a bar, never a point on the line. */
+ * announce); the as-of day so far is a bar, never a point on the line.
+ * Inside a timed launch's window the days are the launch campaign's alone
+ * (its name says Purchases, from the hour it starts); the sign-up campaign
+ * is the Pre-launch ROI card's (9 December 2026). */
 import React, { useState } from "react";
 import { Card, Head, Seg, useBoxSize } from "../ui.jsx";
 import { LineChart, niceAxis, COL, lk, sw, Keys } from "../charts.jsx";
@@ -68,13 +71,15 @@ export default function PaidRoi({ snap }) {
   const targeted = snap.targeted !== false;
   // a timed launch's ROI is readable once the works give AA a profit per unit
   const roiOk = tl ? !!paid.roiReadable && (has(paid.l3dRoi) || has(paid.cumRoi)) : targeted;
-  const hasSpend = (paid.spendToDate ?? 0) > 0 || daily.some((d) => (d.spend ?? 0) > 0);
+  // inside a timed launch's window the card reads the launch-window campaign (Purchases) alone, so its own days decide
+  const inWindowTL = tl && !!snap.tlState && !["upcoming", "signups"].includes(snap.tlState);
+  const hasSpend = (!inWindowTL && (paid.spendToDate ?? 0) > 0) || daily.some((d) => (d.spend ?? 0) > 0);
   const unitWord = tl ? (paid.unit === "sale" ? "sale" : "signup") : "converting entry";
 
   if (!hasSpend) {
     return (
       <Card title="Paid ROI">
-        <div className="empty-state">{snap.campaignName ? "No paid spend yet" : "No Meta campaign matched: set one on the Targets tab"}</div>
+        <div className="empty-state">{inWindowTL ? "The launch campaign (Purchases) has not spent yet: the sign-up campaign is read under Pre-launch ROI" : snap.campaignName ? "No paid spend yet" : "No Meta campaign matched: set one on the Targets tab"}</div>
       </Card>
     );
   }

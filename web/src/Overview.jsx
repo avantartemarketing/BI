@@ -28,6 +28,7 @@ import ChannelsVsTargets from "./modules/ChannelsVsTargets.jsx";
 import Waterfall from "./modules/Waterfall.jsx";
 import PaidRoi from "./modules/PaidRoi.jsx";
 import PaidDaily from "./modules/PaidDaily.jsx";
+import PrelaunchRoi from "./modules/PrelaunchRoi.jsx";
 import TLSignupConversion from "./modules/TLSignupConversion.jsx";
 import SellThroughClose from "./modules/SellThroughClose.jsx";
 import SellThrough from "./modules/SellThrough.jsx";
@@ -118,6 +119,7 @@ export default function Overview({ snap, base, actions, vs, horizon, onSetup, on
             <PaidRoi snap={snap} horizon={horizon} />
             {levelsOn && <SpendLevels snap={snap} />}
             <PaidDaily snap={snap} />
+            {isTL && snap.paid.prelaunch && <PrelaunchRoi snap={snap} />}
             {snap.paid.adsetEntries && <AdsetEntries snap={snap} />}
           </>
         )}

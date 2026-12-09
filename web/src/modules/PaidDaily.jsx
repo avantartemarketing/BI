@@ -8,7 +8,9 @@
  * (paid.cumRoi, paid.artist.cumRoi). AA's ROI is green at or over the target
  * ROI, red under it. A day with spend and no entries reads 0, a day with no
  * spend a dash; the days run from the first spend to the last; today so far is pale, with no ROI until the day is full. The
- * last seven days show; the rest open from the card's foot. */
+ * last seven days show; the rest open from the card's foot. Inside a timed
+ * launch's window it is the launch campaign by day: the Purchases campaign's
+ * spend and the paid sales from the hour it starts (9 December 2026). */
 import React, { useState } from "react";
 import { Card } from "../ui.jsx";
 import { fmt, fmtMoney } from "../format.mjs";
@@ -36,7 +38,10 @@ export default function PaidDaily({ snap }) {
   const target = roiOk ? paid.roiTarget ?? null : null;
   // from the first day with spend: the quiet days before paid began say nothing
   const first = daily.findIndex((d) => (d.spend ?? 0) > 0);
-  if (first < 0) return null;
+  // inside a timed launch's window the rows are the launch campaign's (Purchases) alone
+  const inWindowTL = tl && !!snap.tlState && !["upcoming", "signups"].includes(snap.tlState);
+  const title = inWindowTL ? "Launch campaign by day" : "Paid by day";
+  if (first < 0) return inWindowTL ? <Card title={title}><div className="empty-state">The launch campaign (Purchases) has not spent yet</div></Card> : null;
   // to the last day with spend (or today so far): the quiet days after paid stopped say nothing either
   let last = daily.length - 1;
   while (last > first && !((daily[last].spend ?? 0) > 0) && !daily[last].partial) last--;
@@ -63,7 +68,7 @@ export default function PaidDaily({ snap }) {
   };
 
   return (
-    <Card title="Paid by day" aria={`Paid by day: ${fmt(entries)} ${entryWord.toLowerCase()} from ${fmtMoney(spend, 0)} of paid spend`}>
+    <Card title={title} aria={`Paid by day: ${fmt(entries)} ${entryWord.toLowerCase()} from ${fmtMoney(spend, 0)} of paid spend`}>
       <div className="stt-wrap">
         <table className="stt pd">
           <colgroup><col style={{ width: "22%" }} />{Array.from({ length: 3 + (roiOk ? 1 : 0) + (artistOn ? 1 : 0) }, (_, i) => <col key={i} />)}</colgroup>
