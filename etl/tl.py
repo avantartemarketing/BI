@@ -3275,12 +3275,14 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
     bm_pct = ((now_signups - bm_today) / bm_today) if bm_today and basket["n"] else None
     sg = _by_group(pre if state not in ("upcoming", "signups") else daily, "signups")
     sess_g = _by_group(pre if state not in ("upcoming", "signups") else daily, "sessions")
+    # the signups that have gone on to order, by channel: the signup -> order card reads them against the target's and the basket's rates
+    conv_live = _by_group(pre if state not in ("upcoming", "signups") else daily, "signups_converted")
     groups = []
     for g in GROUPS:
         tg = targets["signups_by_group"][g] if targeted else None
         bm_g = profile["signups_by_group"].get(g, 0.0) if basket["n"] else None
         groups.append({"key": g, "name": GROUP_NAMES[g], "off": g in off, "now": sg[g], "sessions": sess_g[g],
-                       "rate": (sg[g] / sess_g[g]) if sess_g[g] > 0 else None,
+                       "rate": (sg[g] / sess_g[g]) if sess_g[g] > 0 else None, "converted": conv_live[g],
                        "target": tg, "exp": (tg * share_today) if tg is not None else None,
                        "bm": bm_g, "bmExp": (bm_g * share_today) if bm_g is not None else None,
                        "bmSessions": profile["sessions_by_group"].get(g) if basket["n"] else None, "bmRate": profile["conv"].get(g) if basket["n"] else None,
