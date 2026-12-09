@@ -25,6 +25,11 @@ used here to count distinct people and buyers of several pieces, then dropped):
                             and announce date, first and last day seen, the
                             totals, distinct signups and buyers, buyers of more
                             than one piece, the newest event's timestamp
+  data/app/tl_conversions.csv  per release x channel x signup hour x order hour:
+                            how many signups placed their first live order in
+                            that hour (order hour blank for those who have not):
+                            when in a window a launch's signups converted, so a
+                            live one is read against the same hour of past ones
   data/app/tl_feed.json     when this ran and how far the feeds reach
 
 The feed's launch_date is the platform's own public open and runs an hour
@@ -55,6 +60,7 @@ DAILY = APP / "tl_daily.csv"
 HOURLY = APP / "tl_hourly.csv"
 RELEASES = APP / "tl_releases.csv"
 FEED = APP / "tl_feed.json"
+CONVERSIONS = APP / "tl_conversions.csv"
 
 CH = "AA_session_custom_channel_group_split_touch"
 REL = "simple_release_name"
@@ -217,6 +223,26 @@ def releases(ev: pd.DataFrame, br: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values(["feed_launch", "release"]).reset_index(drop=True)
 
 
+def conversions(ev: pd.DataFrame) -> pd.DataFrame:
+    """Signups per release x channel x signup hour x the hour of the account's
+    first live order for that release (blank when none). Orders more than two
+    days before the feed's launch are tests and left out, as are cancelled ones.
+    Counts only: the account id joins the two halves and is dropped."""
+    cols = ["release", "channel", "signup_hour", "order_hour", "signups"]
+    su = ev[ev["signup"]][[REL, "aa_account_id", "channel", "hour", "launch_ts"]]
+    pu = ev[ev["purchase"] & ~ev["cancelled"] & ev["aa_account_id"].notna()]
+    pu = pu[pu["launch_ts"].isna() | (pu["ts"] >= pu["launch_ts"] - pd.Timedelta(days=2))]
+    first = pu.groupby([REL, "aa_account_id"], as_index=False)["ts"].min()
+    first["order_hour"] = first["ts"].dt.floor("h").dt.strftime("%Y-%m-%dT%H:00:00Z")
+    m = su.merge(first[[REL, "aa_account_id", "order_hour"]], on=[REL, "aa_account_id"], how="left")
+    m["order_hour"] = m["order_hour"].fillna("")
+    m = m.rename(columns={REL: "release", "hour": "signup_hour"})
+    if not len(m):
+        return pd.DataFrame(columns=cols)
+    out = m.groupby(["release", "channel", "signup_hour", "order_hour"], as_index=False).size()
+    return out.rename(columns={"size": "signups"})[cols]
+
+
 def write(frame: pd.DataFrame, path: pathlib.Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -234,11 +260,13 @@ def main() -> int:
     d = daily(ev, br)
     h = hourly(ev, br)
     r = releases(ev, br)
+    cv = conversions(ev)
     # the account id's work is done: nothing below carries it
     del ev
     write(d, DAILY)
     write(h, HOURLY)
     write(r, RELEASES)
+    write(cv, CONVERSIONS)
     newest = r["newest_event"].replace("", pd.NA).dropna().max() if len(r) else None
     feed = {"written": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "dataTo": newest, "lastDay": str(max(d["date"].max(), br["date"].max())) if len(d) else None,

@@ -91,6 +91,7 @@ DAILY = APP / "tl_daily.csv"
 HOURLY = APP / "tl_hourly.csv"
 RELEASES = APP / "tl_releases.csv"
 FEED = APP / "tl_feed.json"
+CONVERSIONS = APP / "tl_conversions.csv"
 PANEL = APP / "tl_panel.csv"
 CURVES = APP / "tl_curves.json"
 CANDIDATES = APP / "tl_basket_candidates.json"   # the panel as the picker's rows (candidate_rows)
@@ -342,9 +343,16 @@ def load_series() -> dict | None:
         feed = json.loads(FEED.read_text())
     except (OSError, ValueError):
         pass
+    conv = pd.DataFrame(columns=["release", "channel", "signup_hour", "order_hour", "signups", "group", "su_ts", "or_ts"])
+    if CONVERSIONS.exists():
+        conv = pd.read_csv(CONVERSIONS, low_memory=False, dtype={"order_hour": str})
+        conv["group"] = conv["channel"].map(GROUP_OF).fillna("untracked")
+        conv["su_ts"] = pd.to_datetime(conv["signup_hour"], utc=True, errors="coerce")
+        conv["or_ts"] = pd.to_datetime(conv["order_hour"].fillna(""), utc=True, errors="coerce")
     return {"daily": daily, "hourly": hourly, "releases": rel, "feed": feed,
             "by_release": {n: g for n, g in daily.groupby("release")},
-            "hourly_by_release": {n: g for n, g in hourly.groupby("release")}}
+            "hourly_by_release": {n: g for n, g in hourly.groupby("release")},
+            "conversions_by_release": {n: g for n, g in conv.groupby("release")}}
 
 
 def load_orders() -> dict:
@@ -1491,6 +1499,81 @@ def basket_profile(panel: pd.DataFrame, curves: dict, members: list[str]) -> dic
         "pace_source": "panel" if pooled else "basket", "pace_n": len(pace_from),
         "curve_fracs": CURVE_FRACS, "unit_curve": _median_curve(curves, used, "units", len(CURVE_FRACS)),
     }
+
+
+def same_hour_rates(conv: pd.DataFrame | None, sales_open: datetime | None, hours: float, prow: dict | None = None) -> dict | None:
+    """One launch's signup -> order rate by channel group `hours` into its window:
+    of the signups before its sales open, the share whose first live order came
+    before the open plus `hours` (the conversions file, aggregate_tl.conversions).
+    With `prow`, a panel row built with Direct spread, each group's rate is its
+    full rate there times the share of its conversions in by then, so the
+    switch's view reads the same way. Organic is the groups bar paid together,
+    total every group. None without the conversions."""
+    if conv is None or not len(conv) or sales_open is None:
+        return None
+    so = pd.Timestamp(sales_open)
+    pre = conv[conv["su_ts"] < so]
+    if not len(pre):
+        return None
+    by = pre[pre["or_ts"].notna() & (pre["or_ts"] < so + pd.Timedelta(hours=hours))]
+    su = pre.groupby("group")["signups"].sum()
+    cv_h = by.groupby("group")["signups"].sum()
+    cv_all = pre[pre["or_ts"].notna()].groupby("group")["signups"].sum()
+    out_n, out_c = {}, {}
+    for g in GROUPS:
+        n = float(su.get(g, 0.0)); c = float(cv_h.get(g, 0.0))
+        if prow is not None:
+            full, ns = _num(prow.get(f"signup_order_rate_{g}")), _num(prow.get(f"signups_{g}"))
+            all_g = float(cv_all.get(g, 0.0))
+            if full is not None and ns and all_g > 0:
+                n, c = float(ns), float(ns) * full * (c / all_g)
+        out_n[g], out_c[g] = n, c
+    rates = {g: (out_c[g] / out_n[g]) if out_n[g] >= RATE_MIN_SIGNUPS else None for g in GROUPS}
+    org = [g for g in GROUPS if g != "paid"]
+    on, oc = sum(out_n[g] for g in org), sum(out_c[g] for g in org)
+    tn = float(su.sum()) if prow is None else on + out_n["paid"]
+    tc = float(cv_h.sum()) if prow is None else oc + out_c["paid"]
+    rates["organic"] = (oc / on) if on >= RATE_MIN_SIGNUPS else None
+    rates["total"] = (tc / tn) if tn >= RATE_MIN_SIGNUPS else None
+    return rates
+
+
+def same_hour_block(series: dict | None, panel: pd.DataFrame, members: list[str] | None, artist: str, name: str,
+                    sales_open: datetime, hours: float, spread_panel: pd.DataFrame | None = None) -> dict | None:
+    """The basket's and the artist's last launch's signup -> order rates at the
+    same hour of their windows as a live one is now (the Signup to order card):
+    the basket's as the median of its launches' rates, channel by channel."""
+    convs = (series or {}).get("conversions_by_release") or {}
+    if not convs or panel is None or not len(panel):
+        return None
+    by = panel.drop_duplicates("release_name").set_index("release_name")
+    sp = spread_panel.drop_duplicates("release_name").set_index("release_name") if spread_panel is not None and len(spread_panel) else None
+
+    def rates_of(n: str) -> dict | None:
+        if n not in by.index:
+            return None
+        prow = sp.loc[n].to_dict() if sp is not None and n in sp.index else None
+        return same_hour_rates(convs.get(n), _ts(by.loc[n].get("sales_open")), hours, prow)
+
+    keys = GROUPS + ["organic", "total"]
+    got = [r for r in (rates_of(str(m)) for m in (members or [])) if r]
+    basket = None
+    if got:
+        basket = {"n": len(got), "rates": {k: (float(pd.Series([r[k] for r in got if r.get(k) is not None]).median())
+                                                if any(r.get(k) is not None for r in got) else None) for k in keys}}
+    last = None
+    if "artist" in panel.columns and "sales_open" in panel.columns:
+        own = panel[(panel["artist"].astype(str) == str(artist)) & (panel["release_name"].astype(str) != str(name))].copy()
+        own["so"] = own["sales_open"].map(_ts)
+        own = own[own["so"].notna() & own["so"].map(lambda t: t < sales_open)].sort_values("so")
+        if len(own):
+            ln = str(own.iloc[-1]["release_name"])
+            lr = rates_of(ln)
+            if lr:
+                last = {"name": ln, "rates": lr}
+    if basket is None and last is None:
+        return None
+    return {"hour": int(hours), "basket": basket, "last": last}
 
 
 def basket_members(panel: pd.DataFrame | None, names: list[str] | None) -> list[dict]:
@@ -3322,6 +3405,12 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
                        "bmSessions": profile["sessions_by_group"].get(g) if basket["n"] else None, "bmRate": profile["conv"].get(g) if basket["n"] else None,
                        "sessionsNeeded": targets["sessions_by_group"][g] if targeted else None})
     untracked = {"signups": sg.get("untracked", 0.0), "sessions": sess_g.get("untracked", 0.0)}
+    # in the window, the basket's and the artist's last launch's signup -> order rates at the same hour of theirs
+    same_hour = None
+    if state == "window" and series:
+        hrs = max(0, int((now - d["sales_open"]).total_seconds() // 3600))
+        same_hour = same_hour_block(series, panel, basket.get("members") if basket["n"] else None, rec["artist"], name,
+                                    d["sales_open"], hrs, direct["panel"] if direct else None)
     # Direct's share of the page's own figures as the feed attributes them, before the switch's spread moves it: the switch's words
     dshare = None if direct else direct_share(pre if state not in ("upcoming", "signups") else daily, ("signups", "sessions"))
 
@@ -3473,7 +3562,8 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
                      "profile": {k: v for k, v in b["profile"].items() if k not in ("signup_curve", "signup_curve_count", "unit_curve", "pace_fracs", "curve_fracs")}}
                     for b in rb["ready"]],
         "signups": {"total": signups_total, "preWindow": signups_pre, "unique": _num(feed_row.get("signups_unique")), "preAnnounce": pre_announce,
-                    "byDay": days, "byGroup": groups, "untracked": untracked, "converted": _num(feed_row.get("signups_converted"))},
+                    "byDay": days, "byGroup": groups, "untracked": untracked, "converted": _num(feed_row.get("signups_converted")),
+                    "sameHour": same_hour},
         "channels": groups,
         "email": _email_card(emails, code, d, daily, as_of),
         "paid": paid,
