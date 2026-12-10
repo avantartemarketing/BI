@@ -3039,7 +3039,16 @@ def le_blocks(cx: dict) -> dict:
             win_from = max(win_from, d["sales_open"])
     paid_now = next((c["now"] for c in channels if c["key"] == "paid"), 0.0)
     by_day_spend = sp.groupby("day")["spend"].sum() if sp is not None and len(sp) else pd.Series(dtype=float)
-    if frame is not None and len(frame) and "group" in frame.columns:
+    # the launch campaign is credited only with buyers who had not signed up: a signup's order is
+    # the sign-up campaign's, read under the pre-launch ROI. The orders table carries no signup
+    # flag, so the window's paid sales are read off the feed by the hour (10 December 2026)
+    feed_win = in_window and len(hourly) and "units_with_signup" in hourly.columns
+    if feed_win:
+        pf = hourly[hourly["group"] == "paid"]
+        pf = pf[(pf["ts"] >= pd.Timestamp(win_from)) & (pf["ts"] < pd.Timestamp(until))] if win_from is not None else pf.iloc[0:0]
+        got = (pf["units"] - pf["units_with_signup"].fillna(0.0)).clip(lower=0.0)
+        paid_by_day = got.groupby(pf["ts"].dt.date).sum() if len(pf) else pd.Series(dtype=float)
+    elif frame is not None and len(frame) and "group" in frame.columns:
         pf = frame[frame["group"] == "paid"]
         if in_window and "ts" in pf.columns:
             pf = pf[pf["ts"] >= pd.Timestamp(win_from)] if win_from is not None else pf.iloc[0:0]
