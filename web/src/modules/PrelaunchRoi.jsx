@@ -36,7 +36,7 @@ export default function PrelaunchRoi({ snap }) {
         <tbody>
           <tr><td>Paid signups</td><td>{fmt(p.signups)}</td></tr>
           <tr><td>Have ordered so far</td><td>{fmt(p.converted)} <span className="pl-dim">({pctRate})</span></td></tr>
-          <tr><td>Pieces bought</td><td>{fmt(p.pieces)} <span className="pl-dim">at {fmt(p.piecesPerOrder, 2)} per order</span></td></tr>
+          <tr><td>Units bought</td><td>{fmt(p.pieces)} <span className="pl-dim">at {fmt(p.piecesPerOrder, 2)} per order</span></td></tr>
           <tr><td>Sign-up campaign spend</td><td>{fmtMoney(p.spend, 0)}</td></tr>
         </tbody>
       </table>

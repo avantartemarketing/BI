@@ -1098,11 +1098,15 @@ def fold_untracked(series: dict | None, orders: dict | None, signup_products: di
         if not len(frame) or col not in frame.columns:
             return
         g = frame["channel"].map(GROUP_OF).fillna("untracked").eq("untracked")
+        dr = frame["channel"].eq(DIRECT_CHANNEL)
         tot = frame.groupby("release")[col].sum()
         unt = frame[g].groupby("release")[col].sum()
+        dct = frame[dr].groupby("release")[col].sum()
         for rel, t in tot.items():
             if t > 0:
-                shares.setdefault(str(rel), {})[col] = float(unt.get(rel, 0.0)) / float(t)
+                sh = shares.setdefault(str(rel), {})
+                sh[col] = float(unt.get(rel, 0.0)) / float(t)
+                sh[f"{col}Direct"] = float(dct.get(rel, 0.0)) / float(t)
     if series is not None:
         note(series["daily"], "signups")
     if orders is not None:
@@ -3620,7 +3624,7 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
         "directShare": dshare,
         # the share of the release's signups and sales that carried no channel before the fold
         # shared them out (fold_untracked): the cards say so above UNTRACKED_NOTE
-        "untrackedShare": {**((series or {}).get("untracked_share") or {}).get(name, {}), "noteFrom": UNTRACKED_NOTE},
+        "untrackedShare": {**((series or {}).get("untracked_share") or {}).get(name, {}), "noteFrom": UNTRACKED_NOTE, "directSpread": bool(direct)},
         "hero": {"now": now_signups, "unique": _num(feed_row.get("signups_unique")), "expectedToday": expected, "delta": (now_signups - expected) if expected is not None else None,
                  "projected": projected, "target": target, "statusPct": status_pct, "ok": (status_pct >= 0) if status_pct is not None else None,
                  "benchmark": (profile["signups"] if basket["n"] else None), "benchmarkToday": bm_today if basket["n"] else None, "benchmarkPct": bm_pct,

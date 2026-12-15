@@ -34,14 +34,14 @@ export default function OverallPaidRoi({ snap }) {
         </div>
       </div>
       <table className="pl-tbl op-tbl">
-        <thead><tr><th>Campaign</th><th>Spend</th><th>Pieces</th><th>AA ROI</th><th>Artist ROI</th></tr></thead>
+        <thead><tr><th>Campaign</th><th>Spend</th><th>Units</th><th>AA ROI</th><th>Artist ROI</th></tr></thead>
         <tbody>
           {row("Sign-up", o.signup)}
           {row("Launch", o.launch)}
           {row("Total", o, "op-tot")}
         </tbody>
       </table>
-      <div className="pl-note">Sign-up pieces are what paid signups have bought; launch pieces are buyers who had not signed up, with paid's share of Direct and untracked sales.</div>
+      <div className="pl-note">Sign-up units are what paid signups have bought; launch units are buyers who had not signed up, with paid's share of Direct and untracked sales.</div>
     </Card>
   );
 }
