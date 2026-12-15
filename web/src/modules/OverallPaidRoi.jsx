@@ -41,7 +41,7 @@ export default function OverallPaidRoi({ snap }) {
           {row("Total", o, "op-tot")}
         </tbody>
       </table>
-      <div className="pl-note">Sign-up pieces are what paid signups have bought; launch pieces are paid buyers who had not signed up.</div>
+      <div className="pl-note">Sign-up pieces are what paid signups have bought; launch pieces are buyers who had not signed up, with paid's share of Direct and untracked sales.</div>
     </Card>
   );
 }

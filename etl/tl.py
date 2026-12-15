@@ -1000,7 +1000,7 @@ def _metric_cols(frame: pd.DataFrame, keys: list[str]) -> list[str]:
             and pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c])]
 
 
-def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "release") -> pd.DataFrame:
+def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "release", source: str = "direct") -> pd.DataFrame:
     """The frame with its Direct rows shared out over the other tracked channels
     in proportion to what each did in the same step: the LE build's rule
     (build.redistribute_channel, docs/METHODOLOGY.md §1.3) on the TL frames
@@ -1010,13 +1010,15 @@ def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "rel
     over the channels on the release's overall mix of that measure (else of its
     rows), so a series keeps its shape. The untracked rows stay apart, as the TL
     cards hold them, and a frame with no Direct rows, or nothing to spread them
-    over, comes back as it is. Totals by step are kept to the figure."""
+    over, comes back as it is. Totals by step are kept to the figure.
+    With source "untracked" the same rule folds the rows that carry no channel
+    over every tracked one, Direct included (fold_untracked)."""
     if not len(frame) or "channel" not in frame.columns:
         return frame
-    is_direct = frame["channel"].eq(DIRECT_CHANNEL)
+    groups = frame["channel"].map(GROUP_OF).fillna("untracked")
+    is_direct = groups.eq("untracked") if source == "untracked" else frame["channel"].eq(DIRECT_CHANNEL)
     if not is_direct.any():
         return frame
-    groups = frame["channel"].map(GROUP_OF).fillna("untracked")
     recv_mask = ~is_direct & groups.ne("untracked")
     if not recv_mask.any():
         return frame
@@ -1080,6 +1082,32 @@ def direct_share(frame: pd.DataFrame | None, cols: tuple = ("signups", "sessions
     return out
 
 
+def fold_untracked(series: dict | None, orders: dict | None, signup_products: dict | None) -> tuple:
+    """Every TL frame with its untracked rows (no channel) shared out over the
+    tracked channels, Direct included, hour by hour or day by day in proportion
+    to what each did in the step, as the LE build folds Untracked before
+    anything reads its frames (build.redistribute_channel, docs/METHODOLOGY.md
+    1.3). Always on, whatever the Direct switch: an untracked row is a visit
+    whose tracking failed, so it goes where the tracked ones went. Totals keep
+    to the figure. The conversions file stays as it is: it is read as rates by
+    channel (15 December 2026)."""
+    if series is not None:
+        daily = spread_direct(series["daily"], ["day", "date"], source="untracked")
+        hourly = spread_direct(series["hourly"], ["ts", "hour"], source="untracked") if len(series["hourly"]) else series["hourly"]
+        series = {**series, "daily": daily, "hourly": hourly,
+                  "by_release": {n: g for n, g in daily.groupby("release")} if len(daily) else {},
+                  "hourly_by_release": {n: g for n, g in hourly.groupby("release")} if len(hourly) else {}}
+    if orders is not None and len(orders["hourly"]):
+        h = orders["hourly"]
+        h2 = spread_direct(h, ["ts", "hour", "product_title", "status"], source="untracked")
+        orders = {**orders, "hourly": h2, "by_release": {n: g for n, g in h2.groupby("release")} if len(h2) else {}}
+    if signup_products:
+        f = pd.concat(list(signup_products.values()), ignore_index=True)
+        f2 = spread_direct(f, ["day", "date", "stage", "sub_type", "page_path", "page_title", "pre", "is_prod", "has_page"], source="untracked")
+        signup_products = {n: g for n, g in f2.groupby("release")}
+    return series, orders, signup_products
+
+
 def direct_spread_data(series: dict | None, orders: dict | None, signup_products: dict | None) -> dict | None:
     """Every TL frame read with Direct spread (spread_direct): the series by day
     and by hour, the orders table's lines by hour, work and status, and the
@@ -1089,7 +1117,7 @@ def direct_spread_data(series: dict | None, orders: dict | None, signup_products
         return None
     daily = spread_direct(series["daily"], ["day", "date"])
     hourly = spread_direct(series["hourly"], ["ts", "hour"]) if len(series["hourly"]) else series["hourly"]
-    out_series = {**series, "daily": daily, "hourly": hourly, "raw_hourly_by_release": series["hourly_by_release"],
+    out_series = {**series, "daily": daily, "hourly": hourly,
                   "by_release": {n: g for n, g in daily.groupby("release")} if len(daily) else {},
                   "hourly_by_release": {n: g for n, g in hourly.groupby("release")} if len(hourly) else {}}
     out_orders = None
@@ -3042,10 +3070,10 @@ def le_blocks(cx: dict) -> dict:
     # the launch campaign is credited only with buyers who had not signed up: a signup's order is
     # the sign-up campaign's, read under the pre-launch ROI. The orders table carries no signup
     # flag, so the window's paid sales are read off the feed by the hour (10 December 2026)
-    h_raw = cx.get("hourly_raw") if cx.get("hourly_raw") is not None else (hourly if in_window else None)
+    h_raw = hourly if in_window else None
     feed_win = in_window and h_raw is not None and len(h_raw) and "units_with_signup" in h_raw.columns
     if feed_win:
-        # always the feed's own attribution, never Direct spread: Direct buyers are not the campaign's
+        # the page's view: untracked always folded in, Direct when the switch spreads it (15 December 2026)
         pf = h_raw[h_raw["group"] == "paid"]
         pf = pf[(pf["ts"] >= pd.Timestamp(win_from)) & (pf["ts"] < pd.Timestamp(until))] if win_from is not None else pf.iloc[0:0]
         got = (pf["units"] - pf["units_with_signup"].fillna(0.0)).clip(lower=0.0)
@@ -3349,8 +3377,6 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
     state = state_of(d, now)
     name = rec["release_name"]
     daily, hourly = _rel_rows(series, name) if series else (pd.DataFrame(), pd.DataFrame())
-    # the feed's own hours, before any Direct spread: the launch campaign's sales are real paid sales
-    hourly_raw = ((series or {}).get("raw_hourly_by_release") or {}).get(name, hourly) if series else hourly
     products, prod_info = _products(rec)
     econ = prod_info["economics"]
     lead, lead_src = resolve_lead(inp, prod_info.get("marketing_lead"), notion, rec.get("campaign_code"), name)
@@ -3600,7 +3626,7 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
         "benchmarks": {"cannibalisation": TL_CANNIBALISATION, "paidSplitPre": TL_PAID_SPLIT_PRE, "settleDays": TL_SETTLE_DAYS,
                        "budgetSenseCheckMaxPct": float(BENCH.get("budget_sense_check_max_pct_of_launch_value") or 0.06)},
     }
-    snap.update(le_blocks({"state": state, "d": d, "as_of": as_of, "now": now, "seen": seen, "daily": daily, "hourly": hourly, "hourly_raw": hourly_raw,
+    snap.update(le_blocks({"state": state, "d": d, "as_of": as_of, "now": now, "seen": seen, "daily": daily, "hourly": hourly,
                            "profile": profile, "basket_n": basket["n"], "targets": targets if targeted else None, "off": off,
                            "spend_pre": spend_pre, "spend_win": spend_win, "sp": sp, "sales": sales, "win": win_cx,
                            "products": products, "econ": econ, "snap": snap, "code": code, "names": names,
@@ -3688,6 +3714,8 @@ def build_all(ctx: dict) -> dict:
     spend, emails = ctx.get("spend"), ctx.get("emails")
     notion = ctx.get("notion") or {}
     orders_data = ctx["orders"] if "orders" in ctx else load_orders()
+    # untracked folded over the tracked channels before anything reads the frames (fold_untracked)
+    series, orders_data, _ = fold_untracked(series, orders_data, None)
     if series is not None:
         panel, curves = panel_frame(series, timed, spend, emails, as_of, now, orders_data)
     else:
@@ -3697,6 +3725,7 @@ def build_all(ctx: dict) -> dict:
     email_bench = email_cohort(panel, emails, as_of)
     content, artist_posts = ctx.get("content"), ctx.get("artist_posts")
     signup_products = ctx["signup_products"] if "signup_products" in ctx else load_signup_products()
+    signup_products = fold_untracked(None, None, signup_products)[2]
     # the Direct switch's view (docs §3b): every frame read with Direct spread over the other
     # channels, and the panel built from them, so a page is built both ways below
     spread = direct_spread_data(series, orders_data, signup_products) if ctx.get("direct_spread", True) else None
