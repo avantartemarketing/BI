@@ -3117,6 +3117,20 @@ def le_blocks(cx: dict) -> dict:
                          "piecesPerOrder": ppo, "pieces": round(pieces, 1),
                          "roi": round(pieces * v_sale / (su_spend * share), 3) if (roi_ok and v_sale) else None,
                          "roiArtist": round(pieces * a_v_sale / (su_spend * a_share), 3) if (roi_ok and a_v_sale and a_share > 0) else None}
+    # the overall paid ROI, inside the window: both campaigns together, the sign-up
+    # campaign's pieces (its paid signups' orders) and the launch campaign's (paid
+    # buyers who had not signed up) over the two spends (15 December 2026)
+    overall = None
+    if prelaunch is not None:
+        v_sale, a_v_sale = _num(pv.get("value_per_sale")), _num(pv.get("artist_value_per_sale"))
+
+        def part(sp_, pcs):
+            return {"spend": round(sp_, 2), "pieces": round(pcs, 1),
+                    "roi": round(pcs * v_sale / (sp_ * share), 3) if (roi_ok and v_sale and sp_ > 0) else None,
+                    "roiArtist": round(pcs * a_v_sale / (sp_ * a_share), 3) if (roi_ok and a_v_sale and a_share > 0 and sp_ > 0) else None}
+        su_part = part(prelaunch["spend"], prelaunch["pieces"])
+        win_part = part(float(tot_spend), float(tot_got))
+        overall = {"signup": su_part, "launch": win_part, **part(prelaunch["spend"] + float(tot_spend), prelaunch["pieces"] + float(tot_got))}
     # the forward path: the LE's cost path (docs §7) on the panel's priors, or
     # the campaign's own fit once it has the days - the trailing price rising
     # with the spend so far and the day's budget, read at today's spend over
@@ -3151,7 +3165,7 @@ def le_blocks(cx: dict) -> dict:
             decline = {"start": last_full["roi"], "dailyFactor": round((1 / mult[-1]) ** (1 / len(mult)), 4) if mult and mult[-1] > 0 else None}
             if a_ok and last_full.get("roiArtist") is not None:
                 roi_path_a = [{"date": fd.isoformat(), "roi": round(last_full["roiArtist"] / f, 3)} for fd, f in zip(future, mult)]
-    paid_extra = {"prelaunch": prelaunch, "windowCampaignFrom": _iso(win_from) if win_from is not None else None,
+    paid_extra = {"prelaunch": prelaunch, "overall": overall, "windowCampaignFrom": _iso(win_from) if win_from is not None else None,
                   "spendToDate": round(float(spend_to_date), 2), "spendBudget": budget, "paidStartDays": 0, "unitsToDate": paid_now,
                   "benchmarkBudget": (float(bm_by.get("paid") or 0.0) * cost) if (has_bm and cost) else None,
                   "unit": "signup" if not in_window else "sale", "costPlan": cost, "costPlanSource": cost_src,
