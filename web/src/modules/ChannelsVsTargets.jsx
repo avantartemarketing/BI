@@ -14,6 +14,7 @@
 import React, { useState } from "react";
 import { Card, Head, vsDelta } from "../ui.jsx";
 import { ColChart, niceAxis, kfmt, COL, sw, ol } from "../charts.jsx";
+import UntrackedNote from "./UntrackedNote.jsx";
 import { fmt } from "../format.mjs";
 import { wordsOf } from "../vocab.mjs";
 
@@ -82,6 +83,7 @@ export default function ChannelsVsTargets({ snap, vs = "target", horizon = "toda
           ];
         }}
         aria={`${title}: ${base.map((r) => `${r.name} ${unit(r.bar)}${targeted ? ` of ${unit(r.target)} ${refWord}` : ""}`).join(", ")}`} />
+      <UntrackedNote snap={snap} kind="units" />
     </Card>
   );
 }

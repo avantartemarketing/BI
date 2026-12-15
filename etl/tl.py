@@ -990,6 +990,7 @@ def _shares(d: dict[str, float]) -> dict[str, float]:
 # ---------------------------------------------------------------- Direct as a source (spec §3b)
 
 DIRECT_CHANNEL = "Direct"
+UNTRACKED_NOTE = 0.10       # the TL cards note the untracked share above this: 4-8% is usual on a timed launch, so the LE page's 5% would flag most of them
 # the columns of the TL frames that are not measures: the keys of a row and its labels
 _NON_METRIC = {"release", "channel", "group", "date", "day", "hour", "ts", "status", "product_title",
                "stage", "sub_type", "page_path", "page_title", "pre", "is_prod", "has_page"}
@@ -1091,10 +1092,25 @@ def fold_untracked(series: dict | None, orders: dict | None, signup_products: di
     whose tracking failed, so it goes where the tracked ones went. Totals keep
     to the figure. The conversions file stays as it is: it is read as rates by
     channel (15 December 2026)."""
+    shares: dict[str, dict] = {}
+
+    def note(frame: pd.DataFrame, col: str) -> None:
+        if not len(frame) or col not in frame.columns:
+            return
+        g = frame["channel"].map(GROUP_OF).fillna("untracked").eq("untracked")
+        tot = frame.groupby("release")[col].sum()
+        unt = frame[g].groupby("release")[col].sum()
+        for rel, t in tot.items():
+            if t > 0:
+                shares.setdefault(str(rel), {})[col] = float(unt.get(rel, 0.0)) / float(t)
+    if series is not None:
+        note(series["daily"], "signups")
+    if orders is not None:
+        note(orders["hourly"], "units")
     if series is not None:
         daily = spread_direct(series["daily"], ["day", "date"], source="untracked")
         hourly = spread_direct(series["hourly"], ["ts", "hour"], source="untracked") if len(series["hourly"]) else series["hourly"]
-        series = {**series, "daily": daily, "hourly": hourly,
+        series = {**series, "daily": daily, "hourly": hourly, "untracked_share": shares,
                   "by_release": {n: g for n, g in daily.groupby("release")} if len(daily) else {},
                   "hourly_by_release": {n: g for n, g in hourly.groupby("release")} if len(hourly) else {}}
     if orders is not None and len(orders["hourly"]):
@@ -3602,6 +3618,9 @@ def build_tl(rec: dict, series: dict | None, panel: pd.DataFrame, curves: dict, 
                      "marketing_lead": prod_info.get("marketing_lead")} if launch else None,
         "products": products, "productsNote": prod_info["note"], "economics": econ, "paidValue": paid_value,
         "directShare": dshare,
+        # the share of the release's signups and sales that carried no channel before the fold
+        # shared them out (fold_untracked): the cards say so above UNTRACKED_NOTE
+        "untrackedShare": {**((series or {}).get("untracked_share") or {}).get(name, {}), "noteFrom": UNTRACKED_NOTE},
         "hero": {"now": now_signups, "unique": _num(feed_row.get("signups_unique")), "expectedToday": expected, "delta": (now_signups - expected) if expected is not None else None,
                  "projected": projected, "target": target, "statusPct": status_pct, "ok": (status_pct >= 0) if status_pct is not None else None,
                  "benchmark": (profile["signups"] if basket["n"] else None), "benchmarkToday": bm_today if basket["n"] else None, "benchmarkPct": bm_pct,

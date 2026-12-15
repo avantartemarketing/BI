@@ -22,6 +22,7 @@ import React, { useState } from "react";
 import { Card, Head, vsDelta } from "../ui.jsx";
 import { ColChart, COL, sw, ol } from "../charts.jsx";
 import { fmt } from "../format.mjs";
+import UntrackedNote from "./UntrackedNote.jsx";
 
 const has = (v) => v !== null && v !== undefined && Number.isFinite(v);
 const GROUPS = [["aa_email", "Email"], ["aa_social", "Social"], ["referral_artist", "Artist"], ["organic_search", "Search"], ["direct_other", "Other"], ["paid", "Paid"]];
@@ -103,6 +104,7 @@ export default function TLSignupConversion({ snap, vs = "target", horizon = "tod
           ];
         }}
         aria={`${title}: ${cols.map((c) => `${c.name} ${pct(c.rate)}${has(c.ref) ? ` against ${pct(c.ref)}` : ""}`).join(", ")}`} />
+      <UntrackedNote snap={snap} kind="signups" />
     </Card>
   );
 }
