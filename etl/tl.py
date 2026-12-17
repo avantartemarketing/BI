@@ -2216,7 +2216,7 @@ def _products(rec: dict) -> tuple[list[dict], dict]:
         fa = t.get("framing_available")
         framing = bool(fa) if fa is not None else (bool(p.get("framing_available")) if p.get("framing_available") is not None else p.get("framing_default") is not False)
         rows.append({"airtable_id": p.get("airtable_id"), "name": p.get("name"), "edition": edition,
-                     "page_path": page_slug(p.get("product_page_url")),
+                     "page_path": page_slug(p.get("product_page_url")), "sku": p.get("sku"),
                      "units_target": over("units_target"), "unit_price": over("unit_price"),
                      "currency": t.get("currency") or p.get("currency") or "EUR", "framing_available": framing,
                      "frame_conversion": over("frame_conversion"), "frame_profit_per_unit": over("frame_profit_per_unit"),
@@ -2592,22 +2592,76 @@ def _plan_frame_rate(products: list[dict]) -> float | None:
     return (sum(u * r for u, r in rows) / w) if w > 0 else None
 
 
+_TITLE_CODE = re.compile(r"\s*\(([A-Z0-9]+-[A-Z0-9]+)\)\s*$")
+
+
+def _sku_codes(text) -> list[str]:
+    """The SKUs a cell holds, upper case (as etl/sellthrough.py reads them):
+    Airtable's field is free text and can carry two on separate lines."""
+    return [c for c in re.split(r"[\s,;|]+", str(text or "").upper()) if c and c not in ("NAN", "NONE")]
+
+
+def _work_for_title(title: str, products: list[dict]) -> dict | None:
+    """The Airtable work an orders-table product title is for. Its name when
+    one work alone carries it; else the work code the orders pull adds to a
+    title two works share ('Energy Hat (Eyes Open) (ABRA1-HATR1)', from the
+    shop's SKUs) against the start of the work's SKU in Airtable
+    (ABRA1-HATR1-TL); else the title less that code, when one work alone
+    carries the rest. None when nothing settles it. Until 10 December 2026
+    only the whole name was tried, so Marina Abramovic's four Energy Hats,
+    two names between them, read as eight rows: the four sold under their
+    coded titles and the four Airtable works at nought beside them."""
+    def named(text):
+        same = [p for p in products if pricing.norm(p.get("name") or "") == pricing.norm(text)]
+        return same[0] if len(same) == 1 else None
+    p = named(title)
+    if p:
+        return p
+    m = _TITLE_CODE.search(str(title))
+    if not m:
+        return None
+    code = m.group(1).upper()
+    by_code = [p for p in products if any(c == code or c.startswith(code + "-") for c in _sku_codes(p.get("sku")))]
+    if len(by_code) == 1:
+        return by_code[0]
+    return named(str(title)[:m.start()])
+
+
+def _work_names(products: list[dict]) -> dict[int, str]:
+    """The name each work shows, by `id(work)`: its own, with what tells it
+    apart from a work of the same name put in ('Energy Hat (Eyes Open, Red)'
+    beside 'Energy Hat (Eyes Open, Yellow)', from their page addresses)."""
+    lines = work_lines(products)
+    out = {}
+    for p in products:
+        name, line = str(p.get("name") or ""), lines.get(id(p))
+        if line:
+            name = f"{name[:-1]}, {line})" if name.endswith(")") else f"{name} ({line})"
+        out[id(p)] = name
+    return out
+
+
 def _sales_products(live: pd.DataFrame, products: list[dict], units_target: float | None) -> list[dict]:
     """One row per work from the orders table's lines, matched to Airtable's
-    works by name, with its target (typed over Airtable's) and edition."""
-    by_name = {pricing.norm(p.get("name") or ""): p for p in products}
-    out = []
+    works (`_work_for_title`), with its target (typed over Airtable's) and
+    edition; two titles for one work add up on its row."""
+    names = _work_names(products)
+    rows: dict = {}
     for title, g in live.groupby("product_title"):
-        p = by_name.get(pricing.norm(title))
-        out.append({"name": str(title), "airtable_id": (p or {}).get("airtable_id"), "excluded": bool((p or {}).get("excluded")),
-                    "units": float(g["units"].sum()), "awaiting": float(g.loc[g["status"] == "awaiting", "units"].sum()),
-                    "orders": float(g["orders"].sum()), "target": (p or {}).get("units_target"), "edition": (p or {}).get("edition"),
-                    "share": (float(g["units"].sum()) / units_target) if units_target else None})
+        p = _work_for_title(str(title), products)
+        key = ("work", id(p)) if p else ("title", str(title))
+        r = rows.setdefault(key, {"name": names[id(p)] if p else str(title), "airtable_id": (p or {}).get("airtable_id"), "excluded": bool((p or {}).get("excluded")),
+                                  "units": 0.0, "awaiting": 0.0, "orders": 0.0, "target": (p or {}).get("units_target"), "edition": (p or {}).get("edition")})
+        r["units"] += float(g["units"].sum())
+        r["awaiting"] += float(g.loc[g["status"] == "awaiting", "units"].sum())
+        r["orders"] += float(g["orders"].sum())
+    out = list(rows.values())
+    for r in out:
+        r["share"] = (r["units"] / units_target) if units_target else None
     # a ticked work with no line yet still has its row
-    seen = {pricing.norm(r["name"]) for r in out}
     for p in products:
-        if not p.get("excluded") and pricing.norm(p.get("name") or "") not in seen:
-            out.append({"name": p.get("name"), "airtable_id": p.get("airtable_id"), "excluded": False, "units": 0.0, "awaiting": 0.0, "orders": 0.0,
+        if not p.get("excluded") and ("work", id(p)) not in rows:
+            out.append({"name": names[id(p)], "airtable_id": p.get("airtable_id"), "excluded": False, "units": 0.0, "awaiting": 0.0, "orders": 0.0,
                         "target": p.get("units_target"), "edition": p.get("edition"), "share": 0.0 if units_target else None})
     return sorted(out, key=lambda r: -r["units"])
 
@@ -3272,12 +3326,23 @@ def le_blocks(cx: dict) -> dict:
         o = win.get("o")
         if fr and o is not None:
             works = []
+            # each work under the name the sell-through gives it (`_work_names`)
+            prods_all = cx.get("products") or []
+            w_names = _work_names(prods_all)
+            title_work = {str(t): _work_for_title(str(t), prods_all) for t in set(o["paid"]["product_title"]) | set(o["live"]["product_title"])}
+            fw: dict[str, list[float]] = {}
             for title, g in o["paid"].groupby("product_title"):
-                p_off, f_n = float(g["prints_offered"].sum()), float(g["frames"].sum())
-                if p_off > 0:
-                    works.append({"name": str(title), "prints": p_off, "frames": f_n, "rate": f_n / p_off})
-            not_offered = [p for p in (cx.get("products") or []) if not p.get("excluded") and p.get("framing_available") is False]
-            by_title = {pricing.norm(str(t)): float(v) for t, v in o["live"].groupby("product_title")["units"].sum().items()} if len(o["live"]) else {}
+                pw = title_work.get(str(title))
+                acc = fw.setdefault(w_names[id(pw)] if pw else str(title), [0.0, 0.0])
+                acc[0] += float(g["prints_offered"].sum())
+                acc[1] += float(g["frames"].sum())
+            works = [{"name": n, "prints": p_off, "frames": f_n, "rate": f_n / p_off} for n, (p_off, f_n) in fw.items() if p_off > 0]
+            not_offered = [p for p in prods_all if not p.get("excluded") and p.get("framing_available") is False]
+            by_work: dict[int, float] = {}
+            for t, v in (o["live"].groupby("product_title")["units"].sum().items() if len(o["live"]) else []):
+                pw = title_work.get(str(t))
+                if pw is not None:
+                    by_work[id(pw)] = by_work.get(id(pw), 0.0) + float(v)
             rate = (fr["framesPaid"] / fr["printsOfferedPaid"]) if fr.get("printsOfferedPaid") else None
             ent = ({"prints": fr["printsOfferedAwaiting"], "frames": fr["framesAwaiting"], "rate": fr["framesAwaiting"] / fr["printsOfferedAwaiting"]}
                    if fr.get("printsOfferedAwaiting") else None)
@@ -3285,7 +3350,7 @@ def le_blocks(cx: dict) -> dict:
                        "entrants": ent, "entrantsLabel": "Awaiting payment", "entrantsSub": "orders not yet paid",
                        "plan": fr.get("planRate"), "benchmark": {"rate": fr["bmRate"], "n": profile.get("n"), "of": profile.get("n")} if fr.get("bmRate") else None,
                        "works": sorted(works, key=lambda x: -x["prints"]),
-                       "notOffered": {"units": sum(by_title.get(pricing.norm(str(p.get("name") or "")), 0.0) for p in not_offered),
+                       "notOffered": {"units": sum(by_work.get(id(p), 0.0) for p in not_offered),
                                       "works": [str(p.get("name")) for p in not_offered]},
                        "asOf": as_of.isoformat(), "forecast": None}
         plan_upb = _num((targets or {}).get("purchases_per_order")) or _num(profile.get("purchases_per_order")) or 1.0
