@@ -82,6 +82,20 @@ purchases, with the pseudonymous account id, the order id, the pieces, the flags
 `sources/tl_browsing.csv`, sessions and page views counted inside BigQuery per release, channel,
 day **and hour** (the hour is what the in-window state needs; the LE browsing feed stays daily).
 
+**A signup's channel (18 December 2026, the owner's rule).** A signup made in no recorded
+visit - the event's own channel, `AA_session_custom_channel_group`, reads `untracked` - is
+Untracked whatever the split touch credits it with, and is shared out over the tracked
+channels as every untracked row is (`fold_untracked`, §3b): the signup and, where it went on
+to order, its conversion. The feed leaves such a signup untracked until its account buys and
+then hands it the purchase's channel, so every relabelled signup had converted (1,757 of
+them, all time; 1,006 under AA Email Auto, the launch's own automated email, sent only to
+people who have already signed up). Read as credited, the channel a signup lost its tag on
+lost the order with it, and the automated email and Direct each gained signups that always
+converted. Applied where the events are read (`etl/aggregate_tl.py signup_channel`)
+and in the signups by work below (`tlSignupProductsSql`), so every card, the panel and the
+rates by channel follow. A purchase keeps the channel of its own event; a buyer by the
+automated email with no signup on record is still the email's (DATA_MODEL §1.3).
+
 **Orders.** `Order_Line_Concept` as today, extended to TL releases: paid, awaiting payment
 (drafts and pending), cancelled and refunded per product and per hour of the window
 (`shopify_order_created_date_CET`), frames per print, private-room lines. Units in the
@@ -702,3 +716,4 @@ What the data showed on the way, and how the build reads it:
 | 27 | The clock the signup pace is read on | The campaign clock, as LE: the share of each launch's announce -> open span gone by, a span starting where the signups began when that is after the announce on file; the panel's pace under 4 launches (16 November 2026) |
 | 28 | How much to spend a day before the open | The LE's Spend levels card, read on signups: the cautious level on the page's own cost path, what a paid signup is worth among what is unsure, the budget's pace marked and no cap (section 4; 25 November 2026) |
 | 29 | The pre-window page's unit | Signup conversions (assumed): each channel's signups at the rate they go on to order, the target the orders needed from signups; a switch back to signups (section 4a; 25 November 2026) |
+| 30 | A signup made in no recorded visit | Untracked, whatever channel the feed hands it from the later purchase, and shared out as Untracked is; purchases keep their own channel (section 3; 18 December 2026) |

@@ -946,13 +946,19 @@ const TL_BUYERS = path.join(ROOT, "data", "tl_buyers.csv");
  * title are the work's, not a person's). Release-level signups and the
  * product-level ones made outside a session (an app, an email form) have no
  * page and are counted against an empty one: the build spreads them over the
- * works pro rata. Pulled in full with the TL feeds, like the TL units. */
+ * works pro rata. Pulled in full with the TL feeds, like the TL units.
+ * A signup made in no recorded visit (the visit's own channel reads
+ * 'untracked') is counted untracked whatever channel the feed credits it
+ * with, as the events aggregation reads it (etl/aggregate_tl.py
+ * signup_channel, docs/TL_SPEC.md 3): the feed hands such a signup the channel
+ * of its account's later purchase. */
 const TL_SIGNUP_PRODUCTS_HEADER = ["release", "date", "stage", "channel", "sub_type", "page_path", "page_title", "signups", "converted"];
 const tlSignupProductsSql = () => {
   const t = `\`${PROJECT}.${DATASET}.${TL_TABLE}\``;
   const sql = "WITH su AS (\n" +
     "  SELECT simple_release_name AS release, event_timestamp AS ts, ga_session_id AS sid, pre_post_launch_signup AS stage,\n" +
-    "    aa_subscription_type AS sub_type, CAST(converted_signup AS STRING) AS conv, AA_session_custom_channel_group_split_touch AS channel,\n" +
+    "    aa_subscription_type AS sub_type, CAST(converted_signup AS STRING) AS conv,\n" +
+    "    IF(LOWER(AA_session_custom_channel_group) = 'untracked', 'untracked', AA_session_custom_channel_group_split_touch) AS channel,\n" +
     "    ROW_NUMBER() OVER () AS k\n" +
     `  FROM ${t} WHERE event_name = 'signup' AND simple_release_name IS NOT NULL),\n` +
     "pv AS (\n" +

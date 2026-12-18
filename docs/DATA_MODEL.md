@@ -122,6 +122,26 @@ Paid Search, Paid Social, Referral Artist, Referral Meta, Referral Other, Referr
 
 Normalisation rules:
 - **Case**: feeds spell `untracked` lowercase; the model uses `Untracked`. Normalise on ingest.
+- **No recorded visit (18 December 2026, the owner's rule)**: a draw entry, and a timed
+  launch's signup, made in no recorded visit is read as Untracked whatever channel the split
+  touch credits it with, and is then shared out with the rest of Untracked (the next rule).
+  The marker is the event's own channel, `AA_session_custom_channel_group`, reading
+  `untracked` (the event's own `utm_source` and `utm_medium` read `untracked` on exactly the
+  same rows). The feed leaves such an event untracked until the account turns up in a tracked
+  visit, then hands the event that visit's channel. On a timed launch that visit is the
+  purchase: all 1,757 signups relabelled this way had gone on to order (all time, measured 18
+  December 2026), 1,006 of them under AA Email Auto, the launch's own automated email, which
+  goes only to people who have already signed up and so cannot be where they came from; read
+  as credited, the channel a signup lost its tag on lost the order with it, and the email and
+  Direct each gained signups that always converted. Since January 2025, 86% of the signups
+  made in no recorded visit are new accounts and 6% go on to order, as paid's do (6.2%),
+  where a Direct signup (a recorded visit with no tag or referrer) converts at 25%: they look
+  like ad signups whose tracking did not fire. On draws the same relabelling is rare (295 of the 2,064 entries made in no recorded
+  visit, all time). **Purchases keep the channel the feed gives them**: a draw win is charged
+  with nobody on the site and takes its entry's channel by design (15,316 of the 15,631
+  purchases made in no recorded visit by an entrant carry their entry's channel, since 2023).
+  Applied where the events are read: `etl/aggregate_events.py entry_channel`,
+  `etl/aggregate_tl.py signup_channel`, `server/bigquery.js tlSignupProductsSql`.
 - **Untracked redistribution**: for any "adjusted" metric, redistribute the Untracked value
   pro-rata over the 14 tracked channels:
   `adjusted(c) = x(c) + untracked × x(c) / Σ tracked x`. This is applied to *actuals* before
@@ -650,7 +670,10 @@ live refresh both chain it):
   artist's previous releases. Counts only, no identifier. A campaign's start is the upstream
   announcement date where the events carry one, else the first entry or purchase.
 
-Known, harmless differences between the two files: the events carry two release names the
+Known, harmless differences between the two files: from 18 December 2026 the rebuilt file
+reads a draw entry made in no recorded visit as untracked (§1.3) where the export keeps the
+channel the feed credits it with, so the entry columns differ on those channel-days (295
+entries, all time) and agree in total; the events carry two release names the
 export filters out upstream (a 2027 and a 2021 catalogue entry), and `days_until_launch` runs
 one day higher in the export on 2% of release-days (the countdown discrepancy already noted in
 §11b - the build uses the announce-based columns, which agree on all but 26 of 180,805

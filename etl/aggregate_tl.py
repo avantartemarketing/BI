@@ -63,10 +63,13 @@ FEED = APP / "tl_feed.json"
 CONVERSIONS = APP / "tl_conversions.csv"
 
 CH = "AA_session_custom_channel_group_split_touch"
+# the channel of the event's own visit, beside the one the feed credits the
+# event with (CH): 'untracked' when no visit was recorded (signup_channel)
+OWN_CH = "AA_session_custom_channel_group"
 REL = "simple_release_name"
 EVENT_COLS = ["event_timestamp", "event_date", "event_name", "aa_account_id", REL, "launch_date", "announcement_date",
               "aa_subscription_type", "converted_signup", "pre_post_launch_signup", "pre_post_launch_purchase",
-              "order_type", "pr_order", "cancelled_order", "order_pieces", "purchase_with_signup", CH]
+              "order_type", "pr_order", "cancelled_order", "order_pieces", "purchase_with_signup", CH, OWN_CH]
 METRICS = ["sessions", "page_views", "signups", "signups_converted", "signups_release", "signups_with_order",
            "signups_product", "signups_product_converted", "units_with_signup",
            "orders", "units", "units_private", "orders_cancelled", "units_cancelled"]
@@ -78,6 +81,27 @@ def channel(s: pd.Series) -> pd.Series:
     'untracked' is 'Untracked', an empty one is Untracked too."""
     out = s.fillna("").astype(str).str.strip()
     return out.where(~out.str.lower().isin(["", "untracked", "(none)", "none"]), "Untracked")
+
+
+def signup_channel(ev: pd.DataFrame, credited: pd.Series) -> pd.Series:
+    """The channel of each row, a signup made in no recorded visit read as
+    Untracked whatever the feed credits it with (docs/TL_SPEC.md 3, 18 December
+    2026). The feed leaves such a signup untracked until its account buys, and
+    then hands it the purchase's channel: all 1,757 of the signups it had
+    relabelled this way by 18 December 2026 had gone on to order, 1,006 of them
+    under the launch's own automated email, which is only sent to people who
+    have already signed up and so cannot be where they came from. Read as the
+    feed credits them, the channel a signup lost its tag on lost the order with
+    it and the channel of the buying visit gained a signup that always
+    converted. Held Untracked, the signup and its order are shared out over the
+    tracked channels as every untracked row is (etl/tl.py fold_untracked).
+    `credited` is the feed's channel per row, already spelled (channel); a
+    frame without the visit's own channel comes back as credited. Purchases
+    keep the channel the feed gives them."""
+    if OWN_CH not in ev.columns:
+        return credited
+    no_visit = ev["event_name"].eq("signup") & ev[OWN_CH].fillna("").astype(str).str.strip().str.lower().eq("untracked")
+    return credited.where(~no_visit, "Untracked")
 
 
 def flag(s: pd.Series) -> pd.Series:
@@ -100,7 +124,7 @@ def load_events() -> pd.DataFrame:
     ev = ev[ev["ts"].notna()]
     ev["date"] = ev["ts"].dt.strftime("%Y-%m-%d")
     ev["hour"] = ev["ts"].dt.floor("h").dt.strftime("%Y-%m-%dT%H:00:00Z")
-    ev["channel"] = channel(ev[CH])
+    ev["channel"] = signup_channel(ev, channel(ev[CH]))
     ev["signup"] = ev["event_name"] == "signup"
     ev["purchase"] = ev["event_name"] == "purchase"
     ev["converted"] = ev["signup"] & flag(ev["converted_signup"])

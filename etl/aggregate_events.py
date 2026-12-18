@@ -67,6 +67,9 @@ RECON = APP / "reconciliation.json"
 SINCE = os.environ.get("BQ_SINCE", "2023-01-01")
 
 CH = "AA_session_custom_channel_group_split_touch"
+# the channel of the event's own visit, beside the one the feed credits the
+# event with (CH): 'untracked' when no visit was recorded (entry_channel)
+OWN_CH = "AA_session_custom_channel_group"
 CLOCK = ["campaign_stage", "days_since_announcement", "days_until_launch",
          "pct_days_since_announcement", "pct_days_until_launch"]
 KEY = [CH, "event_date", "simple_release_name"] + CLOCK
@@ -132,8 +135,32 @@ EVENT_COLS = [CH, "event_date", "event_name", "aa_account_id", "simple_release_n
               "exclusion_reason",
               # the campaign and ad set a paid-social entry clicked through
               # from (server/bigquery.js EVENT_DERIVED); absent on an older file
-              "paid_campaign"] + CLOCK + FLAGS
+              "paid_campaign", OWN_CH] + CLOCK + FLAGS
 LABELS = [CH, "simple_release_name", "campaign_stage", "event_name", "exclusion_reason"]
+
+
+def entry_channel(ev: pd.DataFrame) -> pd.DataFrame:
+    """The frame with a draw entry made in no recorded visit read as
+    untracked, whatever channel the feed credits it with, and the visit's own
+    channel dropped: the timed launches' rule for a signup
+    (etl/aggregate_tl.py signup_channel, docs/METHODOLOGY.md 1.3, 18 December
+    2026) on the draws, whose feed credits an event the same way. Such an
+    entry then goes where every untracked row goes, shared out over the
+    tracked channels by the build. Few entries are touched (295 of the 2,064
+    made in no recorded visit carried another channel on 18 December 2026, all
+    time). A purchase keeps the channel the feed gives it: a win is charged
+    with nobody on the site, so its channel is the entry's by design. A frame
+    without the visit's own channel (an older file) comes back as it is."""
+    if OWN_CH not in ev.columns:
+        return ev
+    own = ev[OWN_CH].astype(object).where(ev[OWN_CH].notna(), "").astype(str).str.strip().str.lower()
+    no_visit = ev["event_name"].astype(str).eq("draw entry intent") & own.eq("untracked")
+    out = ev.drop(columns=[OWN_CH])
+    if no_visit.any():
+        ch = out[CH].astype(object)
+        ch[no_visit] = "untracked"      # the feed's own spelling; the build reads it as Untracked
+        out[CH] = ch
+    return out
 
 
 def load_events() -> pd.DataFrame:
@@ -143,9 +170,9 @@ def load_events() -> pd.DataFrame:
     # is one chunk plus what is kept. The whole frame as strings peaked over
     # 1 GB, which the 512 MB Render instance does not have.
     chunks = []
-    for chunk in pd.read_csv(EVENTS, usecols=lambda c: c in EVENT_COLS, dtype={**{c: "category" for c in LABELS}, "draw_id": str},
+    for chunk in pd.read_csv(EVENTS, usecols=lambda c: c in EVENT_COLS, dtype={**{c: "category" for c in LABELS + [OWN_CH]}, "draw_id": str},
                              chunksize=50_000, low_memory=False):
-        chunks.append(chunk[chunk["event_name"].isin(["draw entry intent", "purchase"])])
+        chunks.append(entry_channel(chunk[chunk["event_name"].isin(["draw entry intent", "purchase"])]))
     ev = pd.concat(chunks, ignore_index=True)
     del chunks
     for c in LABELS:

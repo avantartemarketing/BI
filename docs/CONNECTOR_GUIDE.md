@@ -135,6 +135,18 @@ END
 
 with `ch` as `IF(LOWER(COALESCE(NULLIF(AA_session_custom_channel_group_split_touch, ''), 'untracked')) = 'untracked', 'Untracked', AA_session_custom_channel_group_split_touch)`.
 
+**An entry or signup made in no recorded visit is Untracked (18 December 2026).** The
+dashboard reads a draw entry (`draw entry intent`) and a timed launch's signup as Untracked
+when the event's own channel, `AA_session_custom_channel_group` (no `_split_touch`), reads
+`untracked`, whatever the split touch credits it with: the feed hands such an event the
+channel of the account's later tracked visit, on a timed launch the purchase, which made the
+launch's automated email and Direct look like where signups came from. To count entries or
+signups by channel as the pages do, use
+`IF(event_name IN ('signup', 'draw entry intent') AND LOWER(AA_session_custom_channel_group) = 'untracked', 'Untracked', ch)`
+in place of `ch`. Purchases keep `ch`. The rule moves about 1,750 signups (every one of which
+went on to order) and about 300 draw entries, all time; say which reading you used when a
+question turns on it (DATA_MODEL 1.3).
+
 - **AA Email** is Avant Arte's own email: manual sends (Man) and automated flows (Auto).
 - **AA Social** is the brand's own organic social: Instagram (AA Meta) and X (AA X). It was labelled AA Meta until 12 November 2026.
 - **Organic Search** and **Other** were one group, Search / direct / other, until the same day.

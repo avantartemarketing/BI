@@ -202,6 +202,11 @@ The catalogue in the prompt lists each table's grain and columns. How they conne
   displays; totals do not. Say which one you are quoting when it matters.
 - **Untracked** was ten to fifty per cent on older launches and about three per cent on
   recent ones; channel splits on old launches are weak evidence.
+- **No recorded visit.** A draw entry, or a timed launch's signup, made in no recorded visit
+  is Untracked on every page whatever channel the feed credits it with (DATA_MODEL 1.3, 18
+  December 2026), and is shared out with the rest of Untracked. A count by channel taken
+  straight from the event tables differs unless the same rule is applied (the connector
+  guide's section on channels has the expression).
 - **Paid Search** has no spend feed and no benchmark; "paid" means Paid Social.
 - **Partial last day**: `asOfFraction` < 1 means the last day is not complete.
 - **Secured vs paid**: live LE pages count drafts and entries in hand (above).

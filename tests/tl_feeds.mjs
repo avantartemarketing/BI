@@ -53,6 +53,13 @@ check(throws(() => w.row(bad), /TL events pull aborted: column release_name carr
   "an address-shaped cell aborts the pull, naming the column and the day");
 check(!throws(() => w.row(bad), /example\.com/), "and never the value");
 
+// ---- the signups by work: a signup made in no recorded visit is untracked (docs/TL_SPEC.md 3)
+const sp = bq.tlSignupProductsSql();
+check(sp.includes("IF(LOWER(AA_session_custom_channel_group) = 'untracked', 'untracked', AA_session_custom_channel_group_split_touch) AS channel"),
+  "a signup with no recorded visit is counted untracked, whatever channel the feed credits it with");
+check(/WHERE event_name = 'signup' AND simple_release_name IS NOT NULL/.test(sp) && !/user_email|utm_/.test(sp), "signups only, no address column and no utm string");
+check(bq.TL_SIGNUP_PRODUCTS_HEADER.join(",") === "release,date,stage,channel,sub_type,page_path,page_title,signups,converted", "the file's columns are as they were");
+
 // ---- the browsing query: counts, with the hour around the window only
 const br = bq.tlBrowsingSql();
 check(br.includes(`.${bq.TL_TABLE}\`\n`) && /WHERE event_name IN \('page_view', 'session_start'\) AND event_date >= @since/.test(br), "page views and session starts from the TL table");
