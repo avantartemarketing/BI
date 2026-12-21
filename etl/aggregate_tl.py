@@ -69,10 +69,20 @@ OWN_CH = "AA_session_custom_channel_group"
 REL = "simple_release_name"
 EVENT_COLS = ["event_timestamp", "event_date", "event_name", "aa_account_id", REL, "launch_date", "announcement_date",
               "aa_subscription_type", "converted_signup", "pre_post_launch_signup", "pre_post_launch_purchase",
-              "order_type", "pr_order", "cancelled_order", "order_pieces", "purchase_with_signup", CH, OWN_CH]
+              "order_type", "pr_order", "cancelled_order", "order_pieces", "purchase_with_signup", CH, OWN_CH,
+              # whether the account already existed when the launch first reached it
+              # (server/bigquery.js accountCtes); absent on an older file
+              "account_known"]
 METRICS = ["sessions", "page_views", "signups", "signups_converted", "signups_release", "signups_with_order",
            "signups_product", "signups_product_converted", "units_with_signup",
            "orders", "units", "units_private", "orders_cancelled", "units_cancelled"]
+# The signup counts again, over the signups whose account is new to the launch
+# (the feed's account_known false): the part of each that the Direct spread
+# shares on the channels' own new accounts, where the part from accounts that
+# already existed never goes to paid (etl/tl.py spread_direct,
+# docs/TL_SPEC.md 3b, 21 December 2026). Written beside the counts when the
+# feed carries the test; the purchases have no such part.
+NEW_METRICS = ["signups_new", "signups_converted_new", "signups_release_new", "signups_product_new", "signups_product_converted_new"]
 NAME_RE = re.compile(r"^(?P<artist>.+?) · (?P<title>.+) · (?P<quarter>\d{4} Q[1-4])$")
 
 
@@ -126,6 +136,9 @@ def load_events() -> pd.DataFrame:
     ev["hour"] = ev["ts"].dt.floor("h").dt.strftime("%Y-%m-%dT%H:00:00Z")
     ev["channel"] = signup_channel(ev, channel(ev[CH]))
     ev["signup"] = ev["event_name"] == "signup"
+    if "account_known" in ev.columns:
+        # a signup by an account new to the launch (NEW_METRICS)
+        ev["fresh"] = ev["signup"] & ~flag(ev["account_known"])
     ev["purchase"] = ev["event_name"] == "purchase"
     ev["converted"] = ev["signup"] & flag(ev["converted_signup"])
     ev["release_sub"] = ev["signup"] & (ev["aa_subscription_type"].astype(str).str.strip().str.lower() == "release")
@@ -160,6 +173,13 @@ def metric_frame(ev: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
         "orders_cancelled": ev["cancelled"].astype(int),
         "units_cancelled": ev["pieces"].where(ev["cancelled"], 0.0),
     })
+    if "fresh" in ev.columns:
+        fresh = ev["fresh"]
+        f["signups_new"] = fresh.astype(int)
+        f["signups_converted_new"] = (fresh & ev["converted"]).astype(int)
+        f["signups_release_new"] = (fresh & ev["release_sub"]).astype(int)
+        f["signups_product_new"] = (fresh & ev["product_sub"]).astype(int)
+        f["signups_product_converted_new"] = (fresh & ev["product_sub"] & ev["converted"]).astype(int)
     return f.groupby(keys, as_index=False).sum()
 
 
@@ -180,7 +200,7 @@ def daily(ev: pd.DataFrame, br: pd.DataFrame) -> pd.DataFrame:
     e = metric_frame(ev.rename(columns={REL: "release"}), ["release", "date", "channel"])
     b = br.groupby(["release", "date", "channel"], as_index=False)[["sessions", "page_views"]].sum()
     out = b.merge(e, on=["release", "date", "channel"], how="outer")
-    for c in METRICS:
+    for c in METRICS + [n for n in NEW_METRICS if n in out.columns]:
         out[c] = pd.to_numeric(out[c], errors="coerce").fillna(0)
     return out.sort_values(["release", "date", "channel"]).reset_index(drop=True)
 
@@ -193,7 +213,7 @@ def hourly(ev: pd.DataFrame, br: pd.DataFrame) -> pd.DataFrame:
     e = metric_frame(band.rename(columns={REL: "release"}), ["release", "hour", "channel"])
     b = br[br["hour"].notna()].groupby(["release", "hour", "channel"], as_index=False)[["sessions", "page_views"]].sum()
     out = b.merge(e, on=["release", "hour", "channel"], how="outer")
-    for c in METRICS:
+    for c in METRICS + [n for n in NEW_METRICS if n in out.columns]:
         out[c] = pd.to_numeric(out[c], errors="coerce").fillna(0)
     return out.sort_values(["release", "hour", "channel"]).reset_index(drop=True)
 

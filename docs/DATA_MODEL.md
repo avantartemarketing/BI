@@ -165,13 +165,27 @@ Normalisation rules:
   purchase tag is the thing to check. The reconciliation found one such order in 14,894
   since January 2025.
 - **Direct as a source (the dashboard's Direct switch)**: Direct traffic is mostly people who
-  saw something elsewhere and typed the address, so the Overview can read it the way Untracked
-  is read: `redistribute_channel(win, "Direct")` spreads Direct's sessions, entries and units
-  over the other channels in proportion to what they did that day (the rule above with Direct
-  in Untracked's place), and the benchmark's channel split is read the same way, with the
-  panel's median Direct share of the Other group (`direct_share_norm`, the
-  cohort of the untracked norm) leaving the group and landing on every group pro rata
-  (`spread_profile`; the headline medians and K do not move). The share is the panel's own
+  saw something elsewhere and typed the address, so the Overview can share it out over the
+  other channels. From 21 December 2026 it is shared by who the people were (`share_direct`,
+  METHODOLOGY §1.3): the pulls mark each event with `account_known` (the account was made 24
+  hours or more before its first event on the launch; `accountCtes` in `server/bigquery.js`,
+  the test's answer alone and never a date or an id), `etl/aggregate_events.py` writes the
+  part of each account-based column made by new accounts to
+  `sources/across_time.new_accounts.csv` (channel x day x release), and the units feed
+  carries `units_paid_new` and `units_private_room_new` (the units on new accounts' orders).
+  `new_shares` reads each channel's new share of a window before the Untracked fold; Direct
+  and organic search (`SPREAD_SOURCES`) then leave the frame, their new part landing on every
+  channel's own new part (social times `SOCIAL_NEW_WEIGHT`) and the rest on the existing part
+  of the channels that are not paid. A column with no account behind it (the sessions) is
+  shared on the whole mix, and a feed without `account_known` falls back to
+  `redistribute_channel(win, "Direct")`, the rule before. The benchmark's channel split is
+  read the same way: the panel's median Direct share of the Other group (`direct_share_norm`,
+  the cohort of the untracked norm) and all of the search group leave, and land on the
+  basket's own groups, each weighed by its pull over the cohort's launches (`spread_landing`:
+  a group's share of what moved over its share of what the receiving channels did
+  themselves, the median, stored under `direct_norm.landing`; without it, on every group pro
+  rata as before) (`spread_profile`; the headline medians and K do not move, and a basket
+  with no paid units is given none). The share is the panel's own
   (`direct_in_group_<metric>`, written by `release_clusters.py` from the same pull as the split
   it is applied to); a panel written before those columns falls back to the share on today's
   feed over the same windows, which mixes two attributions once the feed re-attributes (on 24
@@ -1848,8 +1862,9 @@ the last day is the page's.
 Channels are the six display groups (§1.3) by name, with Direct and Untracked kept apart, as
 the feed attributes them. Beside `visits`, `entries` (or `signups`) and `units` sit their
 `_spread` readings: Untracked shared over the other channels and then Direct over the rest,
-day by day, in proportion to what each did that day (`redistribute_channel`, §1.3, for every
-launch at once). That is a page's default view, so a channel's figure read from the `_spread`
+day by day (`redistribute_channel`, §1.3, for every launch at once; from 21 December 2026
+Direct by who the people were, and organic search with it on a draw launch, where it then
+reads zero: `spread_accounts`). That is a page's default view, so a channel's figure read from the `_spread`
 columns is the one its page shows with Direct spread, and the plain columns with Direct added
 to Other are the page's with Direct as a channel. A timed launch's page keeps Untracked apart
 and spreads Direct alone (TL_SPEC §3b), and so does its table. Checked on 27 November 2026

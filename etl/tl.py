@@ -327,12 +327,37 @@ def hours_words(h: float | None) -> str:
 
 # ---------------------------------------------------------------- the feeds' series
 
+NEW_SUFFIX = "_new"
+
+
+def split_new(frame: pd.DataFrame, on: list[str]) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """A feed frame without its `<measure>_new` columns, and those columns
+    beside their measures keyed by `on`: how much of each row's signups came
+    from accounts new to the launch (etl/aggregate_tl.py NEW_METRICS,
+    server/bigquery.js tlSignupProductsSql), as the feed attributes them,
+    before any fold. The Direct spread reads the second (spread_direct);
+    nothing else does. None for a file written before the feed said which
+    accounts are new."""
+    cols = [c for c in frame.columns if c.endswith(NEW_SUFFIX) and c[:-len(NEW_SUFFIX)] in frame.columns]
+    if not cols or not all(c in frame.columns for c in on):
+        return frame, None
+    base = [c[:-len(NEW_SUFFIX)] for c in cols]
+    new = frame[on + base + cols].copy()
+    for c in base + cols:
+        new[c] = pd.to_numeric(new[c], errors="coerce").fillna(0.0)
+    return frame.drop(columns=cols), new
+
+
 def load_series() -> dict | None:
     """The aggregation's three files, or None when it has not run."""
     if not (DAILY.exists() and RELEASES.exists()):
         return None
     daily = pd.read_csv(DAILY, low_memory=False)
     hourly = pd.read_csv(HOURLY, low_memory=False) if HOURLY.exists() else pd.DataFrame(columns=["release", "hour", "channel"])
+    # the signups by accounts new to the launch ride beside the counts: read
+    # apart, so the frames are the ones every card has always read (split_new)
+    daily, new_daily = split_new(daily, ["release", "date", "channel"])
+    hourly, new_hourly = split_new(hourly, ["release", "hour", "channel"])
     rel = pd.read_csv(RELEASES, low_memory=False)
     for f in (daily, hourly):
         f["group"] = f["channel"].map(GROUP_OF).fillna("untracked")
@@ -350,6 +375,7 @@ def load_series() -> dict | None:
         conv["su_ts"] = pd.to_datetime(conv["signup_hour"], utc=True, errors="coerce")
         conv["or_ts"] = pd.to_datetime(conv["order_hour"].fillna(""), utc=True, errors="coerce")
     return {"daily": daily, "hourly": hourly, "releases": rel, "feed": feed,
+            "new": {"daily": new_daily, "hourly": new_hourly},
             "by_release": {n: g for n, g in daily.groupby("release")},
             "hourly_by_release": {n: g for n, g in hourly.groupby("release")},
             "conversions_by_release": {n: g for n, g in conv.groupby("release")}}
@@ -375,16 +401,29 @@ def load_orders() -> dict:
     return out
 
 
-def load_signup_products() -> dict[str, pd.DataFrame]:
+SIGNUP_PRODUCT_KEYS = ["release", "date", "stage", "sub_type", "page_path", "page_title", "channel"]
+
+
+def load_signup_products(with_new: bool = False) -> dict[str, pd.DataFrame] | tuple:
     """The signups by the work they were for, per release: the pull's counts
     (release x day x pre/post flag x channel x subscription type x product
     page), with the channel group, the day and the two flags read. Empty when
-    the pull has not written the file."""
+    the pull has not written the file. `with_new` returns beside it the
+    counts' part from accounts new to the launch (split_new; None from a pull
+    before it carried them)."""
     if not TL_SIGNUP_PRODUCTS.exists():
-        return {}
+        return ({}, None) if with_new else {}
     f = pd.read_csv(TL_SIGNUP_PRODUCTS, low_memory=False, dtype={"page_path": str, "page_title": str, "stage": str, "sub_type": str, "channel": str})
     if not len(f):
-        return {}
+        return ({}, None) if with_new else {}
+    f, new = split_new(f, SIGNUP_PRODUCT_KEYS)
+    if with_new:
+        return _signup_product_frames(f), new
+    return _signup_product_frames(f)
+
+
+def _signup_product_frames(f: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """load_signup_products' frames per release, from the pull's rows."""
     f["group"] = f["channel"].fillna("").replace("", "Untracked").map(GROUP_OF).fillna("untracked")
     f["day"] = pd.to_datetime(f["date"], errors="coerce").dt.date
     f["is_prod"] = f["sub_type"].fillna("").astype(str).str.strip().str.lower().eq("product")
@@ -1001,7 +1040,79 @@ def _metric_cols(frame: pd.DataFrame, keys: list[str]) -> list[str]:
             and pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c])]
 
 
-def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "release", source: str = "direct") -> pd.DataFrame:
+# Avant Arte's own social has no button to click, so its tracked new accounts
+# stand for this many when Direct's new accounts are shared (the LE build's
+# SOCIAL_NEW_WEIGHT, docs/METHODOLOGY.md 1.3)
+SOCIAL_NEW_WEIGHT = 2.5
+
+
+def _shared_out(d: pd.DataFrame, r: pd.DataFrame, keys: list[str], rel: list[str], recv: pd.DataFrame | None = None,
+                metrics: list[str] | None = None) -> tuple[list, pd.DataFrame]:
+    """spread_direct's sharing of melted source rows (`d`: the keys, the measure
+    `_m`, its value `_v`) over the receivers' weights (`r`: the same with the
+    channel) in the same step, else on the release's overall mix of those
+    weights, else - with `recv` and `metrics` - evenly over the release's
+    rows. Returns the moved parts and the rows nothing could take."""
+    none = d.iloc[0:0][keys + ["_m", "_v"]]
+    if not len(d):
+        return [], none
+    w = r.groupby(keys + ["_m", "channel"], dropna=False, as_index=False)["_v"].sum()
+    tot = w.groupby(keys + ["_m"], dropna=False, as_index=False)["_v"].sum().rename(columns={"_v": "_t"})
+    w = w.merge(tot, on=keys + ["_m"])
+    w["_w"] = w["_v"] / w["_t"]
+    got = d[keys + ["_m", "_v"]].merge(w[keys + ["_m", "channel", "_w"]], on=keys + ["_m"], how="left")
+    orphan = got[got["channel"].isna()].drop(columns=["channel", "_w"])
+    got = got[got["channel"].notna()].copy()
+    got["_v"] = got["_v"] * got["_w"]
+    parts = [got[keys + ["channel", "_m", "_v"]]]
+    lost = none
+    if len(orphan):
+        # nothing else in the step: the release's overall mix of the measure, else of its rows
+        mix = r.groupby(rel + ["_m", "channel"], dropna=False, as_index=False)["_v"].sum()
+        if recv is not None and metrics:
+            have = recv.groupby(rel + ["channel"], dropna=False, as_index=False).size().rename(columns={"size": "_v"})
+            even = pd.concat([have.assign(_m=m) for m in metrics], ignore_index=True)
+            seen = set(map(tuple, mix[rel + ["_m"]].astype(object).itertuples(index=False, name=None)))
+            even = even[[tuple(x) not in seen for x in even[rel + ["_m"]].astype(object).itertuples(index=False, name=None)]]
+            mix = pd.concat([mix, even], ignore_index=True)
+        mt = mix.groupby(rel + ["_m"], dropna=False, as_index=False)["_v"].sum().rename(columns={"_v": "_t"})
+        mix = mix.merge(mt, on=rel + ["_m"])
+        mix["_w"] = mix["_v"] / mix["_t"]
+        o = orphan.merge(mix[rel + ["_m", "channel", "_w"]], on=rel + ["_m"], how="left")
+        lost = o[o["channel"].isna()][keys + ["_m", "_v"]]
+        o = o[o["channel"].notna()].copy()
+        o["_v"] = o["_v"] * o["_w"]
+        parts.append(o[keys + ["channel", "_m", "_v"]])
+    return parts, lost
+
+
+def _new_share(long: pd.DataFrame, new: pd.DataFrame, on: list[str], rel: list[str]) -> np.ndarray:
+    """For each melted row (`on`'s columns, the measure `_m`), the share of that
+    measure made by accounts new to the launch (split_new's frame): the row's
+    own channel in its own step, else its channel over the release, else the
+    release. NaN where the feed has no reading of the measure for the release."""
+    base = [c[:-len(NEW_SUFFIX)] for c in new.columns if c.endswith(NEW_SUFFIX)]
+    text = [c for c in on if not pd.api.types.is_numeric_dtype(new[c])]
+    n = new.copy()
+    n[text] = n[text].fillna("").astype(str)
+    t = n.melt(id_vars=on, value_vars=base, var_name="_m", value_name="_t")
+    t["_n"] = n.melt(id_vars=on, value_vars=[b + NEW_SUFFIX for b in base], value_name="_n")["_n"].to_numpy()
+    k = long[on + ["_m"]].copy()
+    k[text] = k[text].fillna("").astype(str)
+    out = np.full(len(k), np.nan)
+    for by in (on, rel + ["channel"], rel):
+        if not by:
+            continue
+        g = t.groupby(by + ["_m"], dropna=False, as_index=False)[["_t", "_n"]].sum()
+        g = g[g["_t"] > 0]
+        g["_f"] = (g["_n"] / g["_t"]).clip(0.0, 1.0)
+        f = k.merge(g[by + ["_m", "_f"]], on=by + ["_m"], how="left")["_f"].to_numpy(dtype=float)
+        out = np.where(np.isnan(out), f, out)
+    return out
+
+
+def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "release", source: str = "direct",
+                  new: pd.DataFrame | None = None, on: list[str] | None = None) -> pd.DataFrame:
     """The frame with its Direct rows shared out over the other tracked channels
     in proportion to what each did in the same step: the LE build's rule
     (build.redistribute_channel, docs/METHODOLOGY.md §1.3) on the TL frames
@@ -1013,7 +1124,20 @@ def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "rel
     cards hold them, and a frame with no Direct rows, or nothing to spread them
     over, comes back as it is. Totals by step are kept to the figure.
     With source "untracked" the same rule folds the rows that carry no channel
-    over every tracked one, Direct included (fold_untracked)."""
+    over every tracked one, Direct included (fold_untracked).
+
+    `new` (split_new's frame, keyed by `on`) says how much of each signup
+    measure came from accounts new to the launch, and those measures are then
+    shared by who the people were (21 December 2026, the LE build's
+    share_direct): Direct's signups by new accounts go to every channel in
+    proportion to its own new accounts in the step, Avant Arte's social
+    counted SOCIAL_NEW_WEIGHT times, and its signups by accounts that already
+    existed go to the channels that are not paid, in proportion to their own
+    existing accounts. A part with nothing to weigh it by in the step or the
+    release falls back to the whole mix. The measures with no account behind
+    them here (the sessions, and the window's orders and units, which a buyer
+    who never signed up makes) are shared as before. Search is not shared on
+    a timed launch."""
     if not len(frame) or "channel" not in frame.columns:
         return frame
     groups = frame["channel"].map(GROUP_OF).fillna("untracked")
@@ -1028,35 +1152,45 @@ def spread_direct(frame: pd.DataFrame, steps: list[str], release_col: str = "rel
     metrics = _metric_cols(frame, keys)
     extra = [c for c in frame.columns if c not in keys and c not in metrics and c not in ("channel", "group")]
     direct, recv, rest = frame[is_direct], frame[recv_mask], frame[~is_direct & ~recv_mask]
-    d = direct.melt(id_vars=keys, value_vars=metrics, var_name="_m", value_name="_v")
+    d = direct.melt(id_vars=keys + ["channel"], value_vars=metrics, var_name="_m", value_name="_v")
     d = d[d["_v"].notna() & d["_v"].ne(0)]
     r = recv.melt(id_vars=keys + ["channel"], value_vars=metrics, var_name="_m", value_name="_v")
     r = r[r["_v"] > 0]
-    # the receivers' mix of each measure in the step
-    w = r.groupby(keys + ["_m", "channel"], dropna=False, as_index=False)["_v"].sum()
-    tot = w.groupby(keys + ["_m"], dropna=False, as_index=False)["_v"].sum().rename(columns={"_v": "_t"})
-    w = w.merge(tot, on=keys + ["_m"])
-    w["_w"] = w["_v"] / w["_t"]
-    got = d.merge(w[keys + ["_m", "channel", "_w"]], on=keys + ["_m"], how="left")
-    orphan = got[got["channel"].isna()].drop(columns=["channel", "_w"])
-    got = got[got["channel"].notna()].copy()
-    got["_v"] = got["_v"] * got["_w"]
-    parts = [got[keys + ["channel", "_m", "_v"]]]
-    if len(orphan):
-        # nothing else in the step: the release's overall mix of the measure, else of its rows
-        mix = r.groupby(rel + ["_m", "channel"], dropna=False, as_index=False)["_v"].sum()
-        have = recv.groupby(rel + ["channel"], dropna=False, as_index=False).size().rename(columns={"size": "_v"})
-        even = pd.concat([have.assign(_m=m) for m in metrics], ignore_index=True)
-        seen = set(map(tuple, mix[rel + ["_m"]].astype(object).itertuples(index=False, name=None)))
-        even = even[[tuple(x) not in seen for x in even[rel + ["_m"]].astype(object).itertuples(index=False, name=None)]]
-        mix = pd.concat([mix, even], ignore_index=True)
-        mt = mix.groupby(rel + ["_m"], dropna=False, as_index=False)["_v"].sum().rename(columns={"_v": "_t"})
-        mix = mix.merge(mt, on=rel + ["_m"])
-        mix["_w"] = mix["_v"] / mix["_t"]
-        o = orphan.merge(mix[rel + ["_m", "channel", "_w"]], on=rel + ["_m"], how="inner")
-        o["_v"] = o["_v"] * o["_w"]
-        parts.append(o[keys + ["channel", "_m", "_v"]])
-    moved = pd.concat(parts, ignore_index=True)
+    by_account = None
+    if (source != "untracked" and new is not None and on and len(new) and len(d)
+            and all(c in frame.columns for c in on) and all(c in keys + ["channel"] for c in on)):
+        paired = [m for m in metrics if m + NEW_SUFFIX in new.columns]
+        if paired:
+            fd = np.where(d["_m"].isin(paired), _new_share(d, new, on, rel), np.nan)
+            fr = np.where(r["_m"].isin(paired), _new_share(r, new, on, rel), np.nan)
+            by_account = (fd, fr)
+    if by_account is None:
+        parts, _ = _shared_out(d, r, keys, rel, recv, metrics)
+    else:
+        fd, fr = by_account
+        known_d, known_r = ~np.isnan(fd), ~np.isnan(fr)
+        rg = r["channel"].map(GROUP_OF)
+        # the measures with no account behind them, as ever
+        parts, _ = _shared_out(d[~known_d], r, keys, rel, recv, metrics)
+        # new accounts: over every channel's own new accounts, social counted more
+        dn, rn = d[known_d].assign(_v=d["_v"][known_d] * fd[known_d]), r[known_r].assign(
+            _v=r["_v"][known_r] * fr[known_r] * np.where(rg[known_r].eq("aa_social"), SOCIAL_NEW_WEIGHT, 1.0))
+        got, lost_new = _shared_out(dn[dn["_v"] > 0], rn[rn["_v"] > 0], keys, rel)
+        parts += got
+        # accounts that already existed: over the existing accounts of the channels that are not paid
+        do = d[known_d].assign(_v=d["_v"][known_d] * (1.0 - fd[known_d]))
+        ro = r[known_r & rg.ne("paid").to_numpy()]
+        ro = ro.assign(_v=ro["_v"] * (1.0 - fr[known_r & rg.ne("paid").to_numpy()]))
+        got, lost_old = _shared_out(do[do["_v"] > 0], ro[ro["_v"] > 0], keys, rel)
+        parts += got
+        if len(lost_old):
+            # no existing account on a channel of their own in the release: those channels' whole mix
+            got, lost_old = _shared_out(lost_old, r[rg.ne("paid").to_numpy()], keys, rel)
+            parts += got
+        lost = pd.concat([lost_new, lost_old], ignore_index=True)
+        if len(lost):
+            parts += _shared_out(lost, r, keys, rel, recv, metrics)[0]
+    moved = pd.concat(parts, ignore_index=True) if parts else d.iloc[0:0][keys + ["channel", "_m", "_v"]]
     wide = moved.groupby(keys + ["channel", "_m"], dropna=False)["_v"].sum().unstack("_m").reset_index()
     for m in metrics:
         if m not in wide.columns:
@@ -1128,15 +1262,21 @@ def fold_untracked(series: dict | None, orders: dict | None, signup_products: di
     return series, orders, signup_products
 
 
-def direct_spread_data(series: dict | None, orders: dict | None, signup_products: dict | None) -> dict | None:
+def direct_spread_data(series: dict | None, orders: dict | None, signup_products: dict | None,
+                       signup_new: pd.DataFrame | None = None) -> dict | None:
     """Every TL frame read with Direct spread (spread_direct): the series by day
     and by hour, the orders table's lines by hour, work and status, and the
     signups by work by day and page, in the shapes load_series, load_orders and
-    load_signup_products give them. None without the series."""
+    load_signup_products give them. None without the series. The signups are
+    shared by who the people were where the feed says which accounts were new
+    to the launch (the series' `new`, and `signup_new` for the signups by
+    work)."""
     if series is None:
         return None
-    daily = spread_direct(series["daily"], ["day", "date"])
-    hourly = spread_direct(series["hourly"], ["ts", "hour"]) if len(series["hourly"]) else series["hourly"]
+    acc = series.get("new") or {}
+    daily = spread_direct(series["daily"], ["day", "date"], new=acc.get("daily"), on=["release", "date", "channel"])
+    hourly = (spread_direct(series["hourly"], ["ts", "hour"], new=acc.get("hourly"), on=["release", "hour", "channel"])
+              if len(series["hourly"]) else series["hourly"])
     out_series = {**series, "daily": daily, "hourly": hourly,
                   "by_release": {n: g for n, g in daily.groupby("release")} if len(daily) else {},
                   "hourly_by_release": {n: g for n, g in hourly.groupby("release")} if len(hourly) else {}}
@@ -1148,7 +1288,8 @@ def direct_spread_data(series: dict | None, orders: dict | None, signup_products
     sp = {}
     if signup_products:
         f = pd.concat(list(signup_products.values()), ignore_index=True)
-        f2 = spread_direct(f, ["day", "date", "stage", "sub_type", "page_path", "page_title", "pre", "is_prod", "has_page"])
+        f2 = spread_direct(f, ["day", "date", "stage", "sub_type", "page_path", "page_title", "pre", "is_prod", "has_page"],
+                           new=signup_new, on=SIGNUP_PRODUCT_KEYS)
         sp = {n: g for n, g in f2.groupby("release")}
     return {"series": out_series, "orders": out_orders, "signup_products": sp}
 
@@ -3812,11 +3953,14 @@ def build_all(ctx: dict) -> dict:
     # the email references every page's funnel reads its sends against (own and later launches set aside per page)
     email_bench = email_cohort(panel, emails, as_of)
     content, artist_posts = ctx.get("content"), ctx.get("artist_posts")
-    signup_products = ctx["signup_products"] if "signup_products" in ctx else load_signup_products()
+    if "signup_products" in ctx:
+        signup_products, signup_new = ctx["signup_products"], ctx.get("signup_new")
+    else:
+        signup_products, signup_new = load_signup_products(with_new=True)
     signup_products = fold_untracked(None, None, signup_products)[2]
     # the Direct switch's view (docs §3b): every frame read with Direct spread over the other
     # channels, and the panel built from them, so a page is built both ways below
-    spread = direct_spread_data(series, orders_data, signup_products) if ctx.get("direct_spread", True) else None
+    spread = direct_spread_data(series, orders_data, signup_products, signup_new) if ctx.get("direct_spread", True) else None
     direct_cx = None
     if spread is not None:
         panel_spread, _ = panel_frame(spread["series"], timed, spend, emails, as_of, now, spread["orders"])

@@ -126,6 +126,18 @@ nothing else to spread it over keeps its volume in place, split over the channel
 launch's overall mix, so a series keeps its shape; the untracked rows stay apart, as the TL
 cards hold them; totals by step are kept to the figure.
 
+From 21 December 2026 the signups are shared by who signed up (docs/METHODOLOGY.md §1.3). The
+TL events feed marks each event with `account_known` (the account was made 24 hours or more
+before its first signup or purchase on the launch), `etl/aggregate_tl.py` writes the signups by
+new accounts beside each signup count (`signups_new` and the like in `tl_daily.csv` and
+`tl_hourly.csv`; `signups_new` and `converted_new` in `data/tl_signups_by_product.csv`), and
+`etl/tl.py` reads them apart from the frames (`split_new`), so the cards read the counts they
+always read. Direct's signups by new accounts go to every channel in proportion to its own new
+accounts in the step, Avant Arte's social counted `SOCIAL_NEW_WEIGHT` times; its signups by
+accounts that already existed go to the channels that are not paid. The sessions, and the
+window's orders and units (a buyer who never signed up has no signup to read), are shared on the
+whole mix as before, and organic search stays a channel on a timed launch.
+
 The basket is read the same way: the panel is built a second time from the spread frames, so
 every by-channel median - signups, sessions and units by group, the session -> signup and
 session -> sale rates, the signup -> order rates by kind, the window's non-signup units - is on

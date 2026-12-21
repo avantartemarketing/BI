@@ -51,7 +51,7 @@ over five **channel groups** and spread over the campaign days by pace curves, w
 | Basket | The comparable launches behind the benchmark (`benchmark.basket`: id, name, n) |
 | Channel groups | aa_email (AA Email Auto + Man), aa_social (AA Social: AA Meta, AA X), referral_artist, organic_search (Organic Search), direct_other (Other: Direct, Other, AA Other, Referral Meta/Other/X), paid (Paid Social, Paid Search). DATA_MODEL 1.3 |
 | Untracked | Units or entries the funnel could not attribute; shared out over the tracked channels pro rata on adjusted figures. `untracked` on the snapshot |
-| Direct display | A page-wide switch: Direct as its own channel, or **Spread** (the default) over the other channels. The page lays `variants.direct_spread` over the snapshot when Spread is on; `get_release` does the same with the reader's setting |
+| Direct display | A page-wide switch: Direct as its own channel, or **Spread** (the default) over the other channels. Spread shares Direct by who the people were (METHODOLOGY §1.3): what new accounts brought over every channel's tracked new accounts (Avant Arte's social counted two and a half times), what existing accounts brought over the channels that are not paid; on a draw launch organic search is shared out the same way and reads zero. The page lays `variants.direct_spread` over the snapshot when Spread is on; `get_release` does the same with the reader's setting |
 | Horizon | Today or At close on a live release: whether cards compare to expected today or to the target at close |
 | Sell-through | Units sold (and predicted) against the edition, per product (DATA_MODEL 6.3) |
 | Oversubscribed | Demand beyond the edition: `hero.oversubscribedUnits`, last waterfall step "Beyond sellout" |

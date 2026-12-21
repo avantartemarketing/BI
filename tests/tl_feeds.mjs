@@ -58,7 +58,10 @@ const sp = bq.tlSignupProductsSql();
 check(sp.includes("IF(LOWER(AA_session_custom_channel_group) = 'untracked', 'untracked', AA_session_custom_channel_group_split_touch) AS channel"),
   "a signup with no recorded visit is counted untracked, whatever channel the feed credits it with");
 check(/WHERE event_name = 'signup' AND simple_release_name IS NOT NULL/.test(sp) && !/user_email|utm_/.test(sp), "signups only, no address column and no utm string");
-check(bq.TL_SIGNUP_PRODUCTS_HEADER.join(",") === "release,date,stage,channel,sub_type,page_path,page_title,signups,converted", "the file's columns are as they were");
+check(bq.TL_SIGNUP_PRODUCTS_HEADER.join(",") === "release,date,stage,channel,sub_type,page_path,page_title,signups,converted,signups_new,converted_new",
+  "the file's columns: the counts, and their part from accounts new to the launch (21 December 2026)");
+check(/COUNTIF\(fresh\) AS signups_new/.test(sp) && /NOT \(acct_created IS NOT NULL AND first_ts IS NOT NULL AND TIMESTAMP_DIFF\(first_ts, acct_created, HOUR\) >= 24\) AS fresh/.test(sp)
+  && !/aa_account_id,|acct_id,/.test(sp.slice(sp.lastIndexOf("SELECT release"))), "new: the account was made less than a day before the launch first reached it; no id comes out");
 
 // ---- the browsing query: counts, with the hour around the window only
 const br = bq.tlBrowsingSql();
@@ -97,7 +100,17 @@ check(/^SELECT DISTINCT simple_release_name FROM `[^`]+TL_Funnel_Report_v2`\n/.t
 check(/^SELECT DISTINCT simple_release_name FROM `[^`]+TL_Funnel_Report_v2`\n/.test(bn) && /event_date >= @since AND event_date < @before/.test(bn)
   && /event_name IN \('page_view', 'session_start'\)/.test(bn), "the browsing feed's names query likewise");
 check(bq.eventsWriter === undefined || typeof bq.eventsWriter === "function", "the LE events writer is still exported");
-check(bq.EVENT_HEADER.length === 49 && bq.EVENT_HEADER.includes("paid_campaign") && /utm_campaign_split_touch, NULL\)\) AS `paid_campaign`/.test(bq.eventsSql()) && !bq.EVENT_HEADER.includes("shopify_order_id"), `the LE events feed carries the paid campaign and nothing else new (${bq.EVENT_HEADER.length} columns)`);
+check(bq.EVENT_HEADER.length === 50 && bq.EVENT_HEADER.includes("paid_campaign") && /utm_campaign_split_touch, NULL\)\) AS `paid_campaign`/.test(bq.eventsSql()) && !bq.EVENT_HEADER.includes("shopify_order_id"), `the LE events feed carries the paid campaign, the account test and nothing else new (${bq.EVENT_HEADER.length} columns)`);
+// new or existing (21 December 2026): both event feeds end with whether the row's account already existed when the
+// launch first reached it, worked out inside BigQuery from the collectors table; no date of an account comes out
+for (const [label, sql, header, table] of [["LE", bq.eventsSql(), bq.EVENT_HEADER, "LE_Funnel_Report"], ["TL", bq.tlEventsSql(), bq.TL_EVENT_HEADER, "TL_Funnel_Report_v2"]]) {
+  check(header[header.length - 1] === "account_known" && /TIMESTAMP_DIFF\(first_ts, acct_created, HOUR\) >= 24\) AS `account_known`/.test(sql),
+    `${label} events: account_known is the last column, a day or more between the account and its first event on the launch`);
+  check(new RegExp("first_touch AS \\(\\n  SELECT simple_release_name AS ft_release, aa_account_id AS ft_account, MIN\\(event_timestamp\\) AS first_ts\\n  FROM `[^`]+" + table + "`").test(sql)
+    && /LEFT JOIN acct ON acct_id = aa_account_id\nLEFT JOIN first_touch ON ft_release = simple_release_name AND ft_account = aa_account_id/.test(sql),
+    `${label} events: the first event is read off the feed's own table, all time, and joined on the account and the launch`);
+  check(!header.some((h) => /created|first_ts|acct/.test(h)) && !/user_email/.test(sql), `${label} events: the test's answer alone is selected`);
+}
 check(bq.BROWSING_HEADER.length === 10 && !bq.BROWSING_HEADER.includes("event_hour"), "the LE browsing feed stays daily");
 
 // ---- the incremental merge reads a row's date in either format

@@ -619,8 +619,211 @@ def redistribute_untracked(df: pd.DataFrame) -> pd.DataFrame:
     return redistribute_channel(df, "Untracked")
 
 
+# ---- new or existing accounts (docs §1.3): how the Direct spread shares ------
+# The channels with no way of their own to hear of a launch: someone typed the
+# address or searched for it because something else told them to. The Direct
+# switch shares both out on a draw launch (21 December 2026).
+SPREAD_SOURCES = ("Direct", "Organic Search")
+# A post has no button: someone who sees a launch on Avant Arte's own social
+# goes and finds the site, where an email or an ad is clicked. Its tracked new
+# accounts stand for this many when Direct and search by new accounts are
+# shared (measured 20 December 2026: about two and a half times paid's rate).
+SOCIAL_NEW_WEIGHT = 2.5
+NEW_PARTS_FILE = "across_time.new_accounts.csv"
+# the columns etl/aggregate_events.py writes a new accounts' part for
+NEW_MEASURES = ["Draw_Entries", "Preorder_App", "Collectors_Eligible_Entries", "Draw_Entries_Eligible_Units",
+                "Draw_Entries_Total_Units_No_Conv", "Total_Product_Units", "Product_Units_Private_Room",
+                "Conv_Units_Claimed", "Conv_Units_Pending_Preorder", "Conv_Units_Pending_Draw"]
+_UNIT_MEASURES = {"units_new": "Total_Product_Units", "private_room_new": "Product_Units_Private_Room"}
+_NEW_PARTS: dict | None = None
+
+
+def load_new_parts() -> dict:
+    """sources/across_time.new_accounts.csv per release: the part of each
+    NEW_MEASURES column made by accounts new to the launch, per channel x day
+    (etl/aggregate_events.py new_account_parts). Empty when the build does not
+    read the rebuilt file, or the file is missing or from another run than
+    the rebuilt file beside it: Direct is then shared as it was before the
+    accounts were read (share_direct)."""
+    global _NEW_PARTS
+    if _NEW_PARTS is not None:
+        return _NEW_PARTS
+    out: dict = {}
+    p = FUNNEL_FILE.with_name(NEW_PARTS_FILE)
+    try:
+        usable = (FUNNEL_FILE.name == "across_time.rebuilt.csv" and p.exists()
+                  and abs(p.stat().st_mtime - FUNNEL_FILE.stat().st_mtime) < 3600)
+    except OSError:
+        usable = False
+    if usable:
+        try:
+            df = pd.read_csv(p, dtype={"AA_session_custom_channel_group_split_touch": str, "simple_release_name": str})
+            df = df.rename(columns={"AA_session_custom_channel_group_split_touch": "channel"})
+            df = df[df["simple_release_name"].notna()].copy()
+            df["event_date"] = pd.to_datetime(df["event_date"], format="%d/%m/%Y").dt.date
+            ch = df["channel"].fillna("").astype(str).str.strip()
+            df["channel"] = ch.where(~ch.str.lower().isin(["", "untracked"]), "Untracked")
+            cols = [c for c in NEW_MEASURES if c in df.columns]
+            for c in cols:
+                df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+            out = {n: g[["event_date", "channel"] + cols].reset_index(drop=True) for n, g in df.groupby("simple_release_name")}
+        except Exception as e:  # noqa: BLE001
+            print(f"warning: ignoring {p.name}: {e} - Direct is shared without the accounts")
+            out = {}
+    _NEW_PARTS = out
+    return out
+
+
+def new_shares(name: str, rat: pd.DataFrame | None, urows: pd.DataFrame | None, start: date, end: date) -> dict | None:
+    """How much of each account-based column the release's new accounts made,
+    over the window: by channel x day (`day`), by channel (`channel`) and in
+    all (`all`), each a share of the column as the feed attributes it, read
+    before any fold. New: the account was made less than a day before the
+    launch first reached it. The units are the orders feed's where the page
+    counts them there (swap_units), with the part on new accounts' orders
+    beside them; a feed pulled before it carried that part leaves the units
+    out, and they are shared as before. None when the feed does not say which
+    accounts are new."""
+    parts = load_new_parts().get(name)
+    if parts is None or rat is None or not len(rat):
+        return None
+    keys = ["event_date", "channel"]
+    pre = rat[(rat["event_date"] >= start) & (rat["event_date"] <= end)]
+    pre, info = swap_units(pre, name, urows, start, end, end)
+    cols = [c for c in NEW_MEASURES if c in pre.columns and c in parts.columns]
+    new = parts[(parts["event_date"] >= start) & (parts["event_date"] <= end)].groupby(keys)[cols].sum()
+    if info["source"] == "orders":
+        unit_cols = list(_UNIT_MEASURES.values())
+        new = new.drop(columns=[c for c in unit_cols if c in new.columns])
+        if urows is not None and len(urows) and all(c in urows.columns for c in _UNIT_MEASURES):
+            inside = urows[(urows["event_date"] >= start) & (urows["event_date"] <= end)]
+            new = new.join(inside.groupby(keys)[list(_UNIT_MEASURES)].sum().rename(columns=_UNIT_MEASURES), how="outer")
+        cols = [c for c in cols if c in new.columns]
+    if not cols:
+        return None
+    tot = pre.groupby(keys)[cols].sum()
+    new = np.minimum(new.reindex(index=tot.index, columns=cols).fillna(0.0), tot.clip(lower=0.0))
+    by_ch_tot, by_ch_new = tot.groupby(level="channel").sum(), new.groupby(level="channel").sum()
+
+    def share(n, t):
+        return n / t.where(t > 0)
+    return {"day": share(new, tot), "channel": share(by_ch_new, by_ch_tot), "all": share(by_ch_new.sum(), by_ch_tot.sum())}
+
+
+def _new_share_of(frame: pd.DataFrame, shares: dict, measure: str) -> np.ndarray | None:
+    """Each row's share of `measure` made by new accounts: its channel's that
+    day, else its channel's over the window, else the window's. None when the
+    window has no reading of the measure at all."""
+    if measure not in shares["day"].columns:
+        return None
+    key = pd.MultiIndex.from_arrays([frame["event_date"].to_numpy(), frame["channel"].to_numpy()])
+    f = np.array(shares["day"][measure].reindex(key), dtype=float)   # a copy: the frame's own values are read-only
+    miss = np.isnan(f)
+    if miss.any():
+        f[miss] = shares["channel"][measure].reindex(frame["channel"].to_numpy()[miss]).to_numpy(dtype=float)
+        miss = np.isnan(f)
+    if miss.any():
+        whole = float(shares["all"].get(measure, np.nan))
+        if np.isnan(whole):
+            return None
+        f[miss] = whole
+    return np.clip(f, 0.0, 1.0)
+
+
+def _shared_by_day(amount: np.ndarray, src_day: np.ndarray, weight: np.ndarray, day: np.ndarray, n_days: int) -> tuple[np.ndarray, float]:
+    """`amount` (per source row) shared over the receivers of the same day in
+    proportion to `weight`; a day with nothing to weigh it by is pooled and
+    shared on the window's weights. Returns what each receiver takes, and
+    what no weight in the window could take."""
+    a_day = np.bincount(src_day, weights=amount, minlength=n_days)
+    w_day = np.bincount(day, weights=weight, minlength=n_days)
+    add = np.where(w_day[day] > 0, a_day[day] * weight / np.where(w_day[day] > 0, w_day[day], 1.0), 0.0)
+    orphan = float(a_day[w_day <= 0].sum())
+    total = float(weight.sum())
+    if orphan and total > 0:
+        return add + orphan * weight / total, 0.0
+    return add, orphan
+
+
+def share_direct(win: pd.DataFrame, shares: dict | None, measure_of: dict | None = None) -> pd.DataFrame:
+    """The Direct switch's spread on a draw launch (docs §1.3, 21 December
+    2026): Direct and organic search (SPREAD_SOURCES) shared out over the
+    other channels, day by day, by who the people were.
+
+    What they brought from accounts new to the launch goes to every channel
+    in proportion to its own new accounts that day (new_shares), Avant Arte's
+    social counted SOCIAL_NEW_WEIGHT times; what they brought from accounts
+    that already existed goes to the channels that are not paid, in
+    proportion to their own existing accounts: an ad does not send someone
+    who already holds an account to type the address. Until then all of
+    Direct went to every channel on its whole mix, which handed paid the
+    Direct of collectors it had not reached, and search stayed a channel of
+    its own though it rises and falls with the ads as Direct does.
+
+    A column with no account behind it (the sessions) is shared on the
+    channels' whole mix that day, as redistribute_channel shares it. A day
+    with nothing to share a part over is pooled and shared on the window's
+    mix of the same weights, then on the whole mix, then on the window's
+    sessions (or evenly), so the window's totals are kept. `measure_of` names the account-based column a
+    frame's own column stands for (fold_line_paid). Without `shares` (a feed
+    that does not say which accounts are new) Direct alone is spread, as it
+    was: redistribute_channel."""
+    if shares is None:
+        return redistribute_channel(win, "Direct")
+    src = win["channel"].isin(SPREAD_SOURCES).to_numpy()
+    out = win[~src].copy()
+    given = win[src]
+    if given.empty:
+        return out
+    if out.empty:
+        # nothing but Direct and search in the window: search stays a channel and takes Direct, as it did
+        return redistribute_channel(win, "Direct")
+    days = pd.Index(pd.concat([given["event_date"], out["event_date"]]).unique())
+    sd, rd, nd = days.get_indexer(given["event_date"]), days.get_indexer(out["event_date"]), len(days)
+    group = out["channel"].map(GROUP_OF)
+    social = np.where(group.eq("aa_social").to_numpy(), SOCIAL_NEW_WEIGHT, 1.0)
+    unpaid = group.ne("paid").to_numpy().astype(float)
+    cols = [c for c in win.select_dtypes(include="number").columns if c not in _CLOCK_COLS]
+    one = np.zeros(len(out), dtype=int)
+    sessions = (np.clip(np.nan_to_num(out["Sessions_Total"].to_numpy(dtype=float)), 0.0, None)
+                if "Sessions_Total" in out.columns else None)
+    for m in cols:
+        raw = out[m].to_numpy(dtype=float)
+        gv = np.nan_to_num(given[m].to_numpy(dtype=float))
+        if float(np.abs(gv).sum()) == 0:
+            continue
+        vals = np.clip(np.nan_to_num(raw), 0.0, None)
+        measure = (measure_of or {}).get(m, m)
+        f_src, f_out = _new_share_of(given, shares, measure), _new_share_of(out, shares, measure)
+        if f_src is None or f_out is None:
+            add, lost = _shared_by_day(gv, sd, vals, rd, nd)
+        else:
+            add, lost_new = _shared_by_day(gv * f_src, sd, vals * f_out * social, rd, nd)
+            old, lost_old = _shared_by_day(gv * (1.0 - f_src), sd, vals * (1.0 - f_out) * unpaid, rd, nd)
+            add = add + old
+            if lost_old:
+                # no existing account on a channel that is not paid, all window: their whole mix
+                more, lost_old = _shared_by_day(np.array([lost_old]), np.array([0]), vals * unpaid, one, 1)
+                add = add + more
+            lost = lost_new + lost_old
+            if lost:
+                more, lost = _shared_by_day(np.array([lost]), np.array([0]), vals, one, 1)
+                add = add + more
+        if lost and sessions is not None and m != "Sessions_Total":
+            # no channel did any of it itself: on the window's sessions, as keep_units places a unit
+            more, lost = _shared_by_day(np.array([lost]), np.array([0]), sessions, one, 1)
+            add = add + more
+        if lost:
+            add = add + lost / len(out)     # ... or evenly, where the window's other channels have no sessions either
+        res = np.nan_to_num(raw) + add
+        res[np.isnan(raw) & (add == 0)] = np.nan
+        out[m] = res
+    return out
+
+
 # ---- Direct as a source (docs §1.3): the dashboard's Direct switch ----------
 DIRECT_METRICS = {"sessions": "Sessions_Total", "entries": "Draw_Entries_Eligible_Units", "units": "Total_Product_Units"}
+SEARCH_GROUP = GROUP_OF["Organic Search"]
 
 
 def channel_share(frame: pd.DataFrame, channel: str, within_group: bool = False) -> dict:
@@ -692,6 +895,63 @@ def direct_share_norm(at: pd.DataFrame, panel: pd.DataFrame | None, as_of: date)
     return out
 
 
+def spread_landing(at: pd.DataFrame, panel: pd.DataFrame | None, as_of: date) -> dict | None:
+    """How hard each group pulls on what the Direct switch moves: over the
+    cohort direct_share_norm reads (the draw panel's launches closed in the
+    last RECENT_MONTHS), each launch's own window shared as its page shares it
+    (the Untracked fold, then share_direct on the launch's own accounts), and
+    for each group its share of what left Direct and search over its share of
+    what the receiving channels did themselves; the medians. Above one, the
+    group takes more than its size (Avant Arte's email and social, whose
+    collectors come back by typing the address); below one, less (paid, which
+    takes none of the existing accounts'). {metric: {group: pull}} for
+    DIRECT_METRICS, with `n` the launches read. spread_profile lays it on the
+    basket's own split, so the benchmark is shared as the actuals are: by who
+    the people were, and with search moved as Direct is. None when the feed
+    does not say which accounts are new, and the basket is then spread as it
+    was."""
+    if panel is None or not len(panel) or "window_end" not in panel.columns or not load_new_parts():
+        return None
+    ends = pd.to_datetime(panel["window_end"], errors="coerce")
+    cutoff = pd.Timestamp(as_of) - pd.DateOffset(months=baskets.RECENT_MONTHS)
+    recent = panel[ends >= cutoff]
+    pool = recent if len(recent) >= UNTRACKED_NORM_MIN else panel
+    took: dict[str, list[dict]] = {k: [] for k in DIRECT_METRICS}
+    for r in pool.to_dict("records"):
+        ws = pd.to_datetime(r.get("window_start"), errors="coerce")
+        we = pd.to_datetime(r.get("window_end"), errors="coerce")
+        if pd.isna(ws) or pd.isna(we):
+            continue
+        name = r["release_name"]
+        rat = at[at["simple_release_name"] == name]
+        shares = new_shares(name, rat, None, ws.date(), we.date())
+        if shares is None:
+            continue
+        win = redistribute_untracked(rat[(rat["event_date"] >= ws.date()) & (rat["event_date"] <= we.date())])
+        after = share_direct(win, shares)
+        if after.empty:
+            continue
+        kept = win[~win["channel"].isin(SPREAD_SOURCES)]
+        for k, col in DIRECT_METRICS.items():
+            if col not in win.columns:
+                continue
+            own = kept.groupby(kept["channel"].map(GROUP_OF))[col].sum().clip(lower=0.0)
+            gain = after.groupby(after["channel"].map(GROUP_OF))[col].sum().sub(own, fill_value=0.0).clip(lower=0.0)
+            if float(gain.sum()) > 0 and float(own.sum()) > 0:
+                # a group that did nothing itself has no reading on this launch
+                took[k].append(((gain / float(gain.sum())) / (own / float(own.sum())).where(own > 0)).dropna().to_dict())
+    out: dict = {}
+    for k, rows in took.items():
+        if len(rows) < UNTRACKED_NORM_MIN:
+            continue
+        med = pd.DataFrame(rows).median()
+        out[k] = {g: round(float(v), 4) for g, v in med.items() if pd.notna(v)}
+    if not out:
+        return None
+    out["n"] = max(len(rows) for rows in took.values())
+    return out
+
+
 def spread_profile(profile: dict, norm: dict | None) -> dict:
     """The basket's medians read with Direct spread: Direct's share of the
     Other group (the panel's median, direct_share_norm) leaves
@@ -716,6 +976,30 @@ def spread_profile(profile: dict, norm: dict | None) -> dict:
         if share is None or not grp:
             continue
         d = grp.get(DIRECT_GROUP, 0.0) * float(share)
+        land = (norm.get("landing") or {}).get(metric)
+        if land:
+            # shared by who the people were (share_direct): Direct and all of
+            # search leave, and land on the basket's own groups, each weighed
+            # by its pull over the panel's launches (spread_landing). A group
+            # the basket has nothing on takes nothing: the switch gives no
+            # basket a paid budget it did not have.
+            moved = d + grp.get(SEARCH_GROUP, 0.0)
+            if moved <= 0:
+                continue
+            grp[DIRECT_GROUP] = grp.get(DIRECT_GROUP, 0.0) - d
+            if SEARCH_GROUP in grp:
+                grp[SEARCH_GROUP] = 0.0
+            pull = {g: max(v, 0.0) * float(land.get(g, 1.0)) for g, v in grp.items()}
+            tot = sum(pull.values())
+            if tot > 0:
+                grp = {g: v + moved * pull[g] / tot for g, v in grp.items()}
+            else:
+                grp[DIRECT_GROUP] += moved
+            out[key] = {g: round(v, 6) for g, v in grp.items()}
+            total = float(out.get(metric) or 0.0)
+            if total > 0:
+                out["share_units" if metric == "units" else "share_sessions"] = {g: round(v / total, 6) for g, v in out[key].items()}
+            continue
         if d <= 0:
             continue
         grp[DIRECT_GROUP] -= d
@@ -1222,9 +1506,13 @@ def line_paid(draws: dict, mine: list, titles: dict, release: dict) -> dict | No
 
 
 _PAID_FOLD_COLS = ("rows", "claimed", "pend_pre", "pend_draw")
+# the page's column each stands for, for the accounts behind it (share_direct)
+_PAID_FOLD_MEASURE = {"rows": "Draw_Entries_Eligible_Units", "claimed": "Conv_Units_Claimed",
+                      "pend_pre": "Conv_Units_Pending_Preorder", "pend_draw": "Conv_Units_Pending_Draw"}
 
 
-def fold_line_paid(paid: dict | None, window_start: date, window_end: date, direct_spread: bool) -> dict | None:
+def fold_line_paid(paid: dict | None, window_start: date, window_end: date, direct_spread: bool,
+                   shares: dict | None = None) -> dict | None:
     """A line's ad set rows (line_paid) with the page's folds on them (13
     November 2026): Untracked always, and Direct when the Direct switch
     spreads it (docs 1.3), each shared out as the page shares it, over the
@@ -1255,7 +1543,8 @@ def fold_line_paid(paid: dict | None, window_start: date, window_end: date, dire
             continue
         g = redistribute_untracked(f)
         if direct_spread:
-            g = redistribute_channel(g, "Direct")
+            # as the page shares them (share_direct), on the release's own accounts (`shares`)
+            g = share_direct(g, shares, _PAID_FOLD_MEASURE)
         got = g[g["channel"] == "Paid Social"].set_index("event_date")
         for c in _PAID_FOLD_COLS:
             for day, v in raw[c].items():
@@ -1497,6 +1786,7 @@ def line_summary(snap: dict) -> dict:
 UNTRACKED_METRICS = {"entries": "Draw_Entries_Eligible_Units", "units": "Total_Product_Units"}
 UNTRACKED_MIN_COUNT = 5        # below this a high share is a handful of rows, not a tracking fault
 UNTRACKED_HIGH_MULTIPLE = 2.0  # "much higher than normal": over twice the median, and past the 90th percentile
+NORMS_VERSION = 2              # the norms file's shape: 2 carries each group's pull on what the Direct spread moves (spread_landing)
 UNTRACKED_NORM_MIN = 8         # fewer recent launches than this and the norm reads the whole panel
 
 
@@ -3221,6 +3511,9 @@ UNITS_FILE = DATA / "units_paid.csv"
 _UNITS_FEED: dict | None = None
 UNITS_FEED_INFO: dict = {}
 _UNITS_COLS = ["product_title", "event_date", "channel", "purchase_event", "units", "private_room", "prints_offered", "frames"]
+# ... and, from a pull that tests the buyer's account (server/bigquery.js
+# accountCtes), the part of the two unit counts on new accounts' orders
+_UNITS_NEW = {"units_paid_new": "units_new", "units_private_room_new": "private_room_new"}
 
 
 def load_units_feed() -> dict | None:
@@ -3260,7 +3553,12 @@ def load_units_feed() -> dict | None:
                              ("prints_offered_paid", "prints_offered"), ("frames_paid", "frames")):
                 df[dst] = pd.to_numeric(df[src], errors="coerce").fillna(0.0) if src in df.columns else 0.0
             df["product_title"] = df["product_title"].fillna("").astype(str)
-            feed = {name: g[_UNITS_COLS].reset_index(drop=True) for name, g in df.groupby("release")}
+            keep = list(_UNITS_COLS)
+            if all(c in df.columns for c in _UNITS_NEW):
+                for src, dst in _UNITS_NEW.items():
+                    df[dst] = pd.to_numeric(df[src], errors="coerce").fillna(0.0)
+                keep += list(_UNITS_NEW.values())
+            feed = {name: g[keep].reset_index(drop=True) for name, g in df.groupby("release")}
             orders = load_orders_feed()
             apart = sorted(n for n, g in feed.items()
                            if abs(float(g["units"].sum()) - float((orders.get(n) or {}).get("unitsPaid") or 0.0)) > 0.5)
@@ -6247,7 +6545,7 @@ def build_actuals(rec: dict, rat: pd.DataFrame, spend: pd.DataFrame, emails: pd.
     # the Direct switch's spread (below) moves it: the switch's tooltip
     direct_share = channel_share(win, "Direct")
     if direct_spread:
-        win = redistribute_channel(win, "Direct")
+        win = share_direct(win, new_shares(name, rat, urows, window_start, window_end))
     if uinfo["source"] == "orders":
         win = keep_units(win, uinfo["total"], pre)
     # once the window has shut, nothing in hand counts (docs 6.3): the
@@ -6636,6 +6934,7 @@ def build_release(release: dict, at: pd.DataFrame, spend: pd.DataFrame,
     rcurves = basket_curves(at, basket, curves) if bench else curves
 
     rat = at[at["simple_release_name"] == name].copy()
+    rat_all = rat
     line_info: dict | None = None
     if line is not None:
         # one line's page: the entries of its own draws, the units of its own
@@ -6682,12 +6981,15 @@ def build_release(release: dict, at: pd.DataFrame, spend: pd.DataFrame,
     # Direct's share of the window as the funnel attributes it, read before
     # the Direct switch's spread (below) moves it: the switch's tooltip
     direct_share = channel_share(win, "Direct")
+    # which of the release's people were new to it, for the spread: read off
+    # the whole release, a line's page included (its own rows carry no account)
+    shares = new_shares(name, rat_all, units_rows(name), window_start, window_end) if direct_spread else None
     if direct_spread:
-        win = redistribute_channel(win, "Direct")
+        win = share_direct(win, shares)
     # the line's ad set rows on the same footing as the page: Untracked folded
     # in, and Direct when the switch spreads it (fold_line_paid), so the paid
     # cards and the table under them include Direct together or not at all
-    paid_adsets = fold_line_paid((line_info or {}).get("paidAdsets"), window_start, window_end, direct_spread)
+    paid_adsets = fold_line_paid((line_info or {}).get("paidAdsets"), window_start, window_end, direct_spread, shares)
     if line is not None:
         # ... and the ad set a paid entry clicked is the one credited with it
         release = with_adset_profit(release, paid_adsets)
@@ -9069,15 +9371,19 @@ def write_daily_tables(at: pd.DataFrame, records: list[dict], tl_snaps: dict | N
     draw launches, tl_funnel_daily.csv for the timed ones), and a line for the
     refresh's log saying what was written."""
     names = funnel_daily.channel_names(DISPLAY_GROUPS)
-    le = funnel_daily.le_table(at, daily_windows(records, as_of), names, load_units_feed(), load_pages())
+    roles = funnel_daily.channel_roles(DISPLAY_GROUPS)
+    le = funnel_daily.le_table(at, daily_windows(records, as_of), names, load_units_feed(), load_pages(),
+                               new=load_new_parts(), roles=roles)
     funnel_daily.write(le, APP / funnel_daily.LE_FILE)
     note = f"daily: {len(le)} rows over {le['release'].nunique()} draw launches -> {funnel_daily.LE_FILE}"
     feed = APP / "tl_daily.csv"
     windows = tl_daily_windows(tl_snaps)
     if windows and feed.exists():
-        d = pd.read_csv(feed, usecols=["release", "date", "channel", "sessions", "signups", "orders", "units"], low_memory=False)
+        have = set(pd.read_csv(feed, nrows=0).columns)
+        d = pd.read_csv(feed, usecols=[c for c in ("release", "date", "channel", "sessions", "signups", "orders", "units", "signups_new")
+                                       if c != "signups_new" or c in have], low_memory=False)
         d["date"] = pd.to_datetime(d["date"], errors="coerce").dt.date
-        tl_rows = funnel_daily.tl_table(d[d["date"].notna()], windows, names)
+        tl_rows = funnel_daily.tl_table(d[d["date"].notna()], windows, names, roles)
         funnel_daily.write(tl_rows, APP / funnel_daily.TL_FILE)
         note += f"; {len(tl_rows)} rows over {tl_rows['release'].nunique()} timed launches -> {funnel_daily.TL_FILE}"
     return note
@@ -9343,7 +9649,7 @@ def main(only: str | None = None):
     if only and norms_path.exists():
         try:
             cached = json.loads(norms_path.read_text())
-            if cached.get("asOf") == as_of.isoformat() and "direct" in cached:
+            if cached.get("asOf") == as_of.isoformat() and "direct" in cached and cached.get("v") == NORMS_VERSION:
                 norms, direct_norm, cached_ok = cached.get("norms"), cached.get("direct"), True
         except (OSError, ValueError):
             cached_ok = False
@@ -9351,10 +9657,18 @@ def main(only: str | None = None):
         norms = untracked_norms(at, panel, as_of)
         # and what share of its group Direct normally is, for the Direct switch
         direct_norm = direct_share_norm(at, panel, as_of)
+        # ... and where what the switch moves normally lands, by who the people were (spread_landing)
+        landing = spread_landing(at, panel, as_of) if direct_norm else None
+        if landing:
+            direct_norm = {**direct_norm, "landing": landing}
         try:
-            norms_path.write_text(json.dumps({"asOf": as_of.isoformat(), "norms": norms, "direct": direct_norm}, indent=1))
+            norms_path.write_text(json.dumps({"asOf": as_of.isoformat(), "v": NORMS_VERSION, "norms": norms, "direct": direct_norm}, indent=1))
         except OSError:
             pass
+    if direct_norm and direct_norm.get("landing"):
+        lu = direct_norm["landing"].get("units") or {}
+        print("direct landing (each group's pull on the units Direct and search hand over, n=%s): " % direct_norm["landing"].get("n")
+              + ", ".join(f"{DISPLAY_GROUPS[g]['name']} x{v:.2f}" for g, v in sorted(lu.items(), key=lambda kv: -kv[1]) if g in DISPLAY_GROUPS))
     if direct_norm and direct_norm.get("units") is not None:
         print(f"direct norm: {direct_norm['units']:.1%} of its group's units, {direct_norm['sessions']:.1%} of its sessions (n={direct_norm['n']}, "
               + ("read off the panel)" if direct_norm.get("source") == "panel" else "read off today's feed: the panel does not carry it yet)"))
