@@ -390,7 +390,9 @@ big traffic spike or the day the draw opens, and the allocation day - docs §1.5
 in `data/app/release_windows.csv`, which takes the across-time curve panel from 24 campaigns
 to 96. The build reads the rebuilt file
 (`sources/across_time.rebuilt.csv`); `FUNNEL_SOURCE=export` makes it read the export
-instead. A missing or stale rebuilt file makes the build fall back to the export and say so. The aggregation peaks at about 330 MB, in line with the build;
+instead. Beside it the aggregation writes `sources/across_time.new_accounts.csv`, the part of
+each account-based column made by accounts new to the launch, which the Direct spread reads
+(docs/METHODOLOGY.md §1.3); without it Direct is shared as it was before 21 December 2026. A missing or stale rebuilt file makes the build fall back to the export and say so. The aggregation peaks at about 330 MB, in line with the build;
 `AGG_PROFILE=1` prints its memory after each stage.
 
 **Sessions through the pages.** The pull also counts, at session grain inside BigQuery, the

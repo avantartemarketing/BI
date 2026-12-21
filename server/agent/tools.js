@@ -33,7 +33,7 @@ const TABLES = {
   units_paid: {
     dir: "data", file: "units_paid.csv",
     grain: "release x product x order day x channel",
-    about: "Units paid per day and channel (Shopify orders, each on the channel of its purchase event; purchase_event=false means no event was seen, counted on Untracked). The units every card counts (METHODOLOGY 1). Includes private room units and the prints a frame was offered on and frames bought.",
+    about: "Units paid per day and channel (Shopify orders, each on the channel of its purchase event; purchase_event=false means no event was seen, counted on Untracked). The units every card counts (METHODOLOGY 1). Includes private room units and the prints a frame was offered on and frames bought. units_paid_new and units_private_room_new are the part on orders by accounts new to the launch (made less than a day before the launch first reached them), which the Direct spread reads (METHODOLOGY 1.3).",
   },
   orders_by_product: {
     dir: "data", file: "orders_by_product.csv",
@@ -98,7 +98,7 @@ const TABLES = {
   tl_signups_by_product: {
     dir: "data", file: "tl_signups_by_product.csv",
     grain: "TL release x day x stage x channel x page",
-    about: "Timed-launch signups (Pre-Launch or Post-Launch stage) per day and channel, on the release page or a product page, and how many converted.",
+    about: "Timed-launch signups (Pre-Launch or Post-Launch stage) per day and channel, on the release page or a product page, and how many converted. signups_new and converted_new are those by accounts new to the launch (made less than a day before their first signup or purchase on it; TL_SPEC 3b).",
   },
   tl_units_hourly: {
     dir: "data", file: "tl_units_hourly.csv",
