@@ -415,6 +415,22 @@ running in hours from the sales open (`clock: {unit: "hour"}`; the day helpers i
 | Actual vs target | the waterfall from the target to the units today (the projection at close) |
 | Pre-window signups | a card of its own, timed launches only: the pre-window's result once the window has opened |
 
+**The two campaigns and the overall paid ROI (`paid.prelaunch`, `paid.overall`).** The Paid ROI
+row above reads the launch campaign alone (its name says Purchases) on its own days of spend,
+credited only with paid buyers who had not signed up. The sign-up campaign is read apart as the
+pre-launch ROI: its whole spend against the pieces its paid signups have bought, the paid
+signups who have ordered at the window's pieces per order. The overall ROI sums the two. Since
+21 December 2026 both counts take every paid sale since the sales opened, so the overall adds
+up to all of paid's pieces: the sign-up row counts the paid signups made once the sales were
+open, and those of them who ordered, beside the ones made before (until then a signup made in
+the window that went on to order was in neither row); and the overall's launch row counts the
+paid buyers without a signup from the sales open to the end of the settle, not only on the
+days between the launch campaign's first spend and the close, with that campaign's spend over
+the same span, so a campaign that ran on past the stated close is charged for the days whose
+buyers it is credited with. On the December 2026 Marina Abramović launch this moved the
+overall count, Direct spread, from 236.9 pieces to 260.8 (sign-up 218.2 to 232.3, launch 18.7
+to 28.5). The Paid ROI row's own daily series is unchanged.
+
 Orders, pieces per order, awaiting payment with its value, the private-room and cancelled units
 and the feed's purchase events as the cross-check stay in the snapshot's `sales` block (the
 sell-through card's popups read it); the multiples are the funnel's pieces-per-buyer row.

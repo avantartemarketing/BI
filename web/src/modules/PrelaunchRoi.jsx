@@ -1,7 +1,8 @@
 /* Pre-launch ROI, a timed launch's inside its window (9 December 2026): the
  * sign-up campaign's return on what its paid signups have actually bought,
  * where before the window it rested on the basket's predicted signup -> order
- * rate. paid.prelaunch: the sign-up campaign's whole spend; the paid signups
+ * rate. paid.prelaunch: the sign-up campaign's whole spend; the paid signups,
+ * those made since the sales opened with them (21 December 2026),
  * and how many of them have ordered (the rate rises through the window as
  * they convert); the pieces those orders took, at the window's pieces per
  * order, each worth a paid sale to AA and to the artist; and the two ROIs, at

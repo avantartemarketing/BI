@@ -3293,6 +3293,14 @@ def le_blocks(cx: dict) -> dict:
         pf = pf[(pf["ts"] >= pd.Timestamp(win_from)) & (pf["ts"] < pd.Timestamp(until))] if win_from is not None else pf.iloc[0:0]
         got = (pf["units"] - pf["units_with_signup"].fillna(0.0)).clip(lower=0.0)
         paid_by_day = got.groupby(pf["ts"].dt.date).sum() if len(pf) else pd.Series(dtype=float)
+        # the whole of paid's sales since the sales opened, for the overall count: the launch
+        # campaign's own days above leave out a paid buyer before its first day of spend and
+        # in the settle after the close, and the sign-up count read before the open leaves out
+        # a paid signup made once the sales were open who then ordered (21 December 2026)
+        pw = h_raw[(h_raw["group"] == "paid") & (h_raw["ts"] >= pd.Timestamp(d["sales_open"])) & (h_raw["ts"] < pd.Timestamp(until))]
+        late = {"units": float((pw["units"] - pw["units_with_signup"].fillna(0.0)).clip(lower=0.0).sum()),
+                "signups": float(pw["signups"].sum()) if "signups" in pw.columns else 0.0,
+                "converted": float(pw["signups_converted"].sum()) if "signups_converted" in pw.columns else 0.0}
     elif frame is not None and len(frame) and "group" in frame.columns:
         pf = frame[frame["group"] == "paid"]
         if in_window and "ts" in pf.columns:
@@ -3301,6 +3309,8 @@ def le_blocks(cx: dict) -> dict:
         paid_by_day = pf.groupby(key_day)[measure_col].sum() if len(pf) else pd.Series(dtype=float)
     else:
         paid_by_day = pd.Series(dtype=float)
+    if not feed_win:
+        late = None
     rows = []
     for day in day_steps:
         # the day in progress is no full day: the as-of day while it is today, or the share of it the feed has seen
@@ -3351,6 +3361,9 @@ def le_blocks(cx: dict) -> dict:
         su_spend = float(su_sp["spend"].sum()) if len(su_sp) else 0.0
         pg = next((g for g in ((snap.get("signups") or {}).get("byGroup") or []) if g.get("key") == "paid"), {})
         p_su, p_conv = float(pg.get("now") or 0.0), _num(pg.get("converted"))
+        if late is not None and p_conv is not None:
+            # with the paid signups made since the sales opened, and those of them who have ordered
+            p_su, p_conv = p_su + late["signups"], p_conv + late["converted"]
         ppo = _num((cx.get("sales") or {}).get("piecesPerOrder")) or _num(pv.get("purchases_per_order"))
         v_sale, a_v_sale = _num(pv.get("value_per_sale")), _num(pv.get("artist_value_per_sale"))
         if su_spend > 0 and p_conv is not None and ppo:
@@ -3372,8 +3385,17 @@ def le_blocks(cx: dict) -> dict:
                     "roi": round(pcs * v_sale / (sp_ * share), 3) if (roi_ok and v_sale and sp_ > 0) else None,
                     "roiArtist": round(pcs * a_v_sale / (sp_ * a_share), 3) if (roi_ok and a_v_sale and a_share > 0 and sp_ > 0) else None}
         su_part = part(prelaunch["spend"], prelaunch["pieces"])
-        win_part = part(float(tot_spend), float(tot_got))
-        overall = {"signup": su_part, "launch": win_part, **part(prelaunch["spend"] + float(tot_spend), prelaunch["pieces"] + float(tot_got))}
+        # the launch row counts every paid buyer who had not signed up since the sales opened
+        # and the launch campaign's spend over the same span, so a campaign that ran on past the
+        # close is charged for the days whose buyers it is credited with
+        win_got, win_spend = float(tot_got), float(tot_spend)
+        if late is not None:
+            win_got = max(win_got, late["units"])
+            if sp is not None and len(sp):
+                span = sp[(sp["day"] >= d["sales_open"].date()) & (sp["day"] <= pd.Timestamp(until).date())]
+                win_spend = max(win_spend, float(span["spend"].sum()))
+        win_part = part(win_spend, win_got)
+        overall = {"signup": su_part, "launch": win_part, **part(prelaunch["spend"] + win_spend, prelaunch["pieces"] + win_got)}
     # the forward path: the LE's cost path (docs §7) on the panel's priors, or
     # the campaign's own fit once it has the days - the trailing price rising
     # with the spend so far and the day's budget, read at today's spend over
