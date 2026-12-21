@@ -56,7 +56,13 @@ check(/COALESCE\(pc\.channel, 'Untracked'\)/.test(units) && /pc\.order_id IS NOT
 check(/GROUP BY l\.release, l\.product_title, l\.order_date, channel, purchase_event/.test(units), "grain: release, product, day, channel");
 check(!/order_id,|customer_id,|aa_account_id/.test(units.slice(units.lastIndexOf("SELECT l.release"))), "no id in the select list");
 check(!/user_email|customer_email/.test(units), "no address column is named in the units query");
-check(bq.UNITS_PAID_HEADER.join(",") === "release,product_title,order_date,channel,purchase_event,units_paid,units_private_room,prints_offered_paid,frames_paid", "the units file's columns");
+check(bq.UNITS_PAID_HEADER.join(",") === "release,product_title,order_date,channel,purchase_event,units_paid,units_private_room,prints_offered_paid,frames_paid,units_paid_new,units_private_room_new", "the units file's columns");
+// new or existing (21 December 2026): the part of the units on orders whose buyer's account is new to the launch,
+// tested inside BigQuery on the account behind the order's purchase event; the answer alone comes out
+check(/SUM\(IF\(pc\.order_id IS NOT NULL AND NOT pc\.known, l\.quantity, 0\)\) AS units_paid_new/.test(units)
+  && /AND l\.is_private_room = 1, l\.quantity, 0\)\) AS units_private_room_new/.test(units), "the units on new accounts' orders ride beside the units, an order with no event in neither");
+check(/TIMESTAMP_DIFF\(first_ts, acct_created, HOUR\) >= 24\) AS known/.test(units) && /MIN\(aa_account_created_at\) AS acct_created/.test(units)
+  && /MIN\(event_timestamp\) AS first_ts/.test(units), "known: the account was made a day or more before its first event on the launch");
 check(path.dirname(bq.UNITS_PAID) === path.dirname(bq.ORDERS_BY_PRODUCT), "the units file lives beside orders_by_product.csv, from the same pull");
 // the orders-by-country feed (28 October 2026): the same paid lines by the
 // country the order ships to, else is billed to - counts per release and

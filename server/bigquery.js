@@ -724,6 +724,30 @@ const ordersSql = () =>
   "  LEFT JOIN frame_prices fz ON fz.work_code = l.work_code\n" +
   "GROUP BY l.release, l.product_title\nORDER BY l.release, l.product_title";
 
+/* New or existing, per launch (docs/METHODOLOGY.md 1.3): an account is known
+ * to a launch when it was made ACCOUNT_KNOWN_HOURS or more before its first
+ * event on that launch (the feed's own conversion events: a signup, a draw
+ * entry, a purchase), and new otherwise. The Direct spread reads it: Direct
+ * and search by people who already held an account are never handed to paid,
+ * and the ones by new accounts are shared on each channel's new accounts
+ * (etl/build.py share_direct, etl/tl.py spread_direct). The two CTEs name
+ * their columns apart from the feeds' own, so a query that joins them can go
+ * on naming the feed's columns bare. Nothing here leaves BigQuery but the
+ * test's answer. */
+const ACCOUNT_KNOWN_HOURS = 24;
+const accountCtes = (table, rowFilter) =>
+  "acct AS (\n" +
+  "  SELECT aa_account_id AS acct_id, MIN(aa_account_created_at) AS acct_created\n" +
+  `  FROM \`${PROJECT}.${DATASET}.${COLLECTORS_TABLE}\`\n` +
+  "  WHERE aa_account_id IS NOT NULL GROUP BY aa_account_id),\n" +
+  "first_touch AS (\n" +
+  "  SELECT simple_release_name AS ft_release, aa_account_id AS ft_account, MIN(event_timestamp) AS first_ts\n" +
+  `  FROM \`${PROJECT}.${DATASET}.${table}\`\n` +
+  `  WHERE ${rowFilter} AND aa_account_id IS NOT NULL AND simple_release_name IS NOT NULL\n` +
+  "  GROUP BY 1, 2)";
+const ACCOUNT_KNOWN_SQL = "(acct_created IS NOT NULL AND first_ts IS NOT NULL " +
+  `AND TIMESTAMP_DIFF(first_ts, acct_created, HOUR) >= ${ACCOUNT_KNOWN_HOURS})`;
+
 /* units_paid.csv: the units a page counts (docs/DATA_MODEL.md 2.4), per
  * release x product x CET order day x channel. The paid order lines are the
  * orders feed's own (orderLinesCtes, `paid`), so a product's units summed
@@ -739,21 +763,32 @@ const ordersSql = () =>
  * in between twice, so the ETL reads a release whose units here do not add
  * up to its units_paid in orders_by_product.csv as out of step. */
 const UNITS_PAID_HEADER = ["release", "product_title", "order_date", "channel", "purchase_event",
-  "units_paid", "units_private_room", "prints_offered_paid", "frames_paid"];
+  "units_paid", "units_private_room", "prints_offered_paid", "frames_paid", "units_paid_new", "units_private_room_new"];
 const unitsPaidSql = () => {
-  const sql = "WITH " + orderLinesCtes() + ",\n" +
-    "purchase_channel AS (\n" +
+  const sql = "WITH " + orderLinesCtes() + ",\n" + accountCtes(EVENTS_TABLE, EVENT_ROW_FILTER) + ",\n" +
+    "purchase_event AS (\n" +
     "  SELECT shopify_order_id AS order_id,\n" +
-    "    ARRAY_AGG(NULLIF(AA_session_custom_channel_group_split_touch, '') IGNORE NULLS ORDER BY event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS channel\n" +
+    "    ARRAY_AGG(NULLIF(AA_session_custom_channel_group_split_touch, '') IGNORE NULLS ORDER BY event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS channel,\n" +
+    // whose order it was and on which launch, for the account test alone
+    "    ARRAY_AGG(STRUCT(aa_account_id AS account, simple_release_name AS launch) ORDER BY event_timestamp LIMIT 1)[SAFE_OFFSET(0)] AS who\n" +
     `  FROM \`${PROJECT}.${DATASET}.${EVENTS_TABLE}\`\n` +
     "  WHERE event_name = 'purchase' AND shopify_order_id IS NOT NULL\n" +
-    "  GROUP BY shopify_order_id)\n" +
+    "  GROUP BY shopify_order_id),\n" +
+    "purchase_channel AS (\n" +
+    `  SELECT p.order_id, p.channel, ${ACCOUNT_KNOWN_SQL} AS known\n` +
+    "  FROM purchase_event p LEFT JOIN acct ON acct_id = p.who.account\n" +
+    "    LEFT JOIN first_touch ON ft_release = p.who.launch AND ft_account = p.who.account)\n" +
     "SELECT l.release, l.product_title, l.order_date,\n" +
     "  COALESCE(pc.channel, 'Untracked') AS channel, pc.order_id IS NOT NULL AS purchase_event,\n" +
     "  SUM(l.quantity) AS units_paid,\n" +
     "  SUM(IF(l.is_private_room = 1, l.quantity, 0)) AS units_private_room,\n" +
     "  SUM(IF(l.offered, l.quantity, 0)) AS prints_offered_paid,\n" +
-    "  ROUND(SUM(l.frames_line), 2) AS frames_paid\n" +
+    "  ROUND(SUM(l.frames_line), 2) AS frames_paid,\n" +
+    // the part of the two unit counts on orders whose buyer's account is new
+    // to the launch (accountCtes); an order with no purchase event has no
+    // account to test and counts in neither
+    "  SUM(IF(pc.order_id IS NOT NULL AND NOT pc.known, l.quantity, 0)) AS units_paid_new,\n" +
+    "  SUM(IF(pc.order_id IS NOT NULL AND NOT pc.known AND l.is_private_room = 1, l.quantity, 0)) AS units_private_room_new\n" +
     "FROM typed l LEFT JOIN purchase_channel pc ON pc.order_id = l.order_id\n" +
     "WHERE l.paid AND l.order_date IS NOT NULL\n" +
     "GROUP BY l.release, l.product_title, l.order_date, channel, purchase_event\n" +
@@ -952,25 +987,33 @@ const TL_BUYERS = path.join(ROOT, "data", "tl_buyers.csv");
  * with, as the events aggregation reads it (etl/aggregate_tl.py
  * signup_channel, docs/TL_SPEC.md 3): the feed hands such a signup the channel
  * of its account's later purchase. */
-const TL_SIGNUP_PRODUCTS_HEADER = ["release", "date", "stage", "channel", "sub_type", "page_path", "page_title", "signups", "converted"];
+const TL_SIGNUP_PRODUCTS_HEADER = ["release", "date", "stage", "channel", "sub_type", "page_path", "page_title", "signups", "converted",
+  "signups_new", "converted_new"];
 const tlSignupProductsSql = () => {
   const t = `\`${PROJECT}.${DATASET}.${TL_TABLE}\``;
-  const sql = "WITH su AS (\n" +
+  const sql = `WITH ${accountCtes(TL_TABLE, TL_EVENT_ROW_FILTER)},\n` +
+    "su AS (\n" +
     "  SELECT simple_release_name AS release, event_timestamp AS ts, ga_session_id AS sid, pre_post_launch_signup AS stage,\n" +
     "    aa_subscription_type AS sub_type, CAST(converted_signup AS STRING) AS conv,\n" +
     "    IF(LOWER(AA_session_custom_channel_group) = 'untracked', 'untracked', AA_session_custom_channel_group_split_touch) AS channel,\n" +
+    // the signup's account new to the launch or not (accountCtes): the test's answer alone
+    `    NOT ${ACCOUNT_KNOWN_SQL} AS fresh,\n` +
     "    ROW_NUMBER() OVER () AS k\n" +
-    `  FROM ${t} WHERE event_name = 'signup' AND simple_release_name IS NOT NULL),\n` +
+    `  FROM ${t}\n` +
+    "  LEFT JOIN acct ON acct_id = aa_account_id\n" +
+    "  LEFT JOIN first_touch ON ft_release = simple_release_name AND ft_account = aa_account_id\n" +
+    "  WHERE event_name = 'signup' AND simple_release_name IS NOT NULL),\n" +
     "pv AS (\n" +
     "  SELECT ga_session_id AS sid, event_timestamp AS ts, page_path, page_title\n" +
     `  FROM ${t} WHERE event_name = 'page_view' AND page_type = 'product page' AND ga_session_id IS NOT NULL),\n` +
     "joined AS (\n" +
-    "  SELECT su.release, su.ts, su.stage, su.sub_type, su.conv, su.channel, pv.page_path, pv.page_title,\n" +
+    "  SELECT su.release, su.ts, su.stage, su.sub_type, su.conv, su.channel, su.fresh, pv.page_path, pv.page_title,\n" +
     "    ROW_NUMBER() OVER (PARTITION BY su.k ORDER BY pv.ts DESC) AS rn\n" +
     "  FROM su LEFT JOIN pv ON pv.sid = su.sid AND pv.ts <= su.ts)\n" +
     "SELECT release, FORMAT_TIMESTAMP('%Y-%m-%d', ts) AS date, COALESCE(stage, '') AS stage, COALESCE(channel, '') AS channel,\n" +
     "  COALESCE(sub_type, '') AS sub_type, COALESCE(page_path, '') AS page_path, COALESCE(page_title, '') AS page_title,\n" +
-    "  COUNT(*) AS signups, COUNTIF(conv IN ('1', 'true', '1.0')) AS converted\n" +
+    "  COUNT(*) AS signups, COUNTIF(conv IN ('1', 'true', '1.0')) AS converted,\n" +
+    "  COUNTIF(fresh) AS signups_new, COUNTIF(fresh AND conv IN ('1', 'true', '1.0')) AS converted_new\n" +
     "FROM joined WHERE rn = 1 GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2";
   for (const f of FORBIDDEN_COLUMNS) {
     if (sql.toLowerCase().includes(f)) throw new Error(`TL signup products query must not mention ${f}`);
@@ -1078,7 +1121,10 @@ const EVENT_DERIVED = {
   // the ad's link carries them; blank on every other row
   paid_campaign: "IF(event_name = 'draw entry intent' AND AA_session_custom_channel_group_split_touch = 'Paid Social', utm_campaign_split_touch, NULL)",
 };
-const EVENT_HEADER = EVENT_COLUMNS.concat(Object.keys(EVENT_DERIVED));
+// whether the row's account already existed when the launch first reached it
+// (accountCtes): the one column that needs a join, so it is named apart
+const EVENT_ACCOUNT_COLUMN = "account_known";
+const EVENT_HEADER = EVENT_COLUMNS.concat(Object.keys(EVENT_DERIVED), [EVENT_ACCOUNT_COLUMN]);
 const FORBIDDEN_COLUMNS = ["user_email"];
 const EVENT_TIMESTAMP_COLUMNS = new Set(["event_timestamp", "launch_date"]);
 // address-shaped: local part, @, domain with a dot. Loose on purpose - a false
@@ -1092,8 +1138,12 @@ for (const c of EVENT_HEADER) {
 
 function eventsSql() {
   const cols = EVENT_COLUMNS.map((c) => `\`${c}\``)
-    .concat(Object.entries(EVENT_DERIVED).map(([k, expr]) => `(${expr}) AS \`${k}\``));
-  const sql = `SELECT ${cols.join(", ")}\nFROM \`${PROJECT}.${DATASET}.${EVENTS_TABLE}\`\n` +
+    .concat(Object.entries(EVENT_DERIVED).map(([k, expr]) => `(${expr}) AS \`${k}\``))
+    .concat([`${ACCOUNT_KNOWN_SQL} AS \`${EVENT_ACCOUNT_COLUMN}\``]);
+  const sql = `WITH ${accountCtes(EVENTS_TABLE, EVENT_ROW_FILTER)}\n` +
+    `SELECT ${cols.join(", ")}\nFROM \`${PROJECT}.${DATASET}.${EVENTS_TABLE}\`\n` +
+    "LEFT JOIN acct ON acct_id = aa_account_id\n" +
+    "LEFT JOIN first_touch ON ft_release = simple_release_name AND ft_account = aa_account_id\n" +
     `WHERE ${EVENT_ROW_FILTER} AND event_date >= @since\nORDER BY event_date, event_timestamp`;
   for (const f of FORBIDDEN_COLUMNS) {
     if (sql.toLowerCase().includes(f)) throw new Error(`events query must not mention ${f}`);
@@ -1337,14 +1387,17 @@ const TL_EVENT_COLUMNS = [
   "session_default_channel_group_split_touch", "AA_session_custom_channel_group_split_touch",
   "page_view_page_locale", "purchase_page_locale",
 ];
-const TL_EVENT_HEADER = TL_EVENT_COLUMNS;
+const TL_EVENT_HEADER = TL_EVENT_COLUMNS.concat([EVENT_ACCOUNT_COLUMN]);
 for (const c of TL_EVENT_HEADER) {
   if (!IDENT.test(c)) throw new Error(`TL events column "${c}" is not a plain identifier`);
   if (FORBIDDEN_COLUMNS.includes(c)) throw new Error(`TL events column list must not include ${c}`);
 }
 function tlEventsSql() {
-  const cols = TL_EVENT_COLUMNS.map((c) => `\`${c}\``);
-  const sql = `SELECT ${cols.join(", ")}\nFROM \`${PROJECT}.${DATASET}.${TL_TABLE}\`\n` +
+  const cols = TL_EVENT_COLUMNS.map((c) => `\`${c}\``).concat([`${ACCOUNT_KNOWN_SQL} AS \`${EVENT_ACCOUNT_COLUMN}\``]);
+  const sql = `WITH ${accountCtes(TL_TABLE, TL_EVENT_ROW_FILTER)}\n` +
+    `SELECT ${cols.join(", ")}\nFROM \`${PROJECT}.${DATASET}.${TL_TABLE}\`\n` +
+    "LEFT JOIN acct ON acct_id = aa_account_id\n" +
+    "LEFT JOIN first_touch ON ft_release = simple_release_name AND ft_account = aa_account_id\n" +
     `WHERE ${TL_EVENT_ROW_FILTER} AND event_date >= @since\nORDER BY event_date, event_timestamp`;
   for (const f of FORBIDDEN_COLUMNS) {
     if (sql.toLowerCase().includes(f)) throw new Error(`TL events query must not mention ${f}`);

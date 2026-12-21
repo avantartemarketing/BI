@@ -99,15 +99,53 @@ release level rather than guessed onto a product.
 
 **Direct as a source.** The Overview has a Direct switch. As a channel, Direct
 is what the funnel export attributes to it. Spread, its sessions, entries and
-units are shared out over the other channels in proportion to what each did
-that day, the way the untracked rows always are, and the benchmark's channel
-split is read the same way (the panel's typical Direct share of the
-Other group, spread over every group pro rata). Totals, what has
-been sold and the paid budget do not move - paid's cost per unit falls by the
-share of Direct it takes on - while the channel cards, the funnel and paid's
-units do, and the plan's pace shifts a little with the channel mix. The Target
-setting tab always reads Direct as a channel. A timed launch's page has the same
-switch, in signups before its window and units inside it (docs/TL_SPEC.md §3b).
+units are shared out over the other channels, and the benchmark's channel
+split is read the same way. Totals, what has been sold and the paid budget do
+not move - paid's cost per unit moves with the share it takes on - while the
+channel cards, the funnel and paid's units do, and the plan's pace shifts a
+little with the channel mix. The Target setting tab always reads Direct as a
+channel. A timed launch's page has the same switch, in signups before its
+window and units inside it (docs/TL_SPEC.md §3b).
+
+**Who Direct's people were (21 December 2026).** Until then all of Direct went
+to every channel in proportion to what each did that day, the way the
+untracked rows are shared. That handed paid a share of the collectors who
+came back by typing the address: on the draws about 60% of Direct's sales are
+to people whose account already existed, and an ad does not send someone who
+already holds an account to type the address. So what Direct brought is now
+split by the account behind it:
+
+- an account is **existing** on a launch when it was made a day or more before
+  the launch first reached it (its first signup, entry or purchase there), and
+  **new** otherwise;
+- what Direct brought from **existing** accounts goes to the channels that are
+  not paid, in proportion to what their own existing accounts did that day;
+- what it brought from **new** accounts goes to every channel, paid included,
+  in proportion to what its own *tracked new* accounts did that day - the
+  share of the new people each channel can be seen to bring, not its share of
+  everyone;
+- Avant Arte's own social is counted **two and a half times** in that second
+  share (`SOCIAL_NEW_WEIGHT`). A post has no button: someone who sees a launch
+  there goes and finds the site, where an email or an ad is clicked, so social
+  is under-counted among the tracked new people by about that much (measured
+  20 December 2026 against paid's rate);
+- on a **draw launch organic search is shared out the same way**, and reads
+  zero with the switch on Spread: it rises and falls with the ads and the
+  posts as Direct does. On a **timed launch search stays a channel**, and only
+  the signups are split by account: a sale in the window by someone who never
+  signed up is shared as before;
+- the sessions have no account behind them and are shared on the whole mix,
+  as before (search's with them on a draw). The Untracked fold does not change.
+
+A day with nothing to weigh a part by is pooled and shared on the launch's mix
+of the same weights, then on the whole mix, then on the window's sessions, so
+totals are kept. A feed pulled before it said which accounts were new is
+shared as it was. The benchmark is read the same way: the share that leaves
+Direct and search lands on the basket's own groups, each weighed by how hard
+it pulled on that share over the recent draw launches (`spread_landing`: on
+21 December 2026 social took 1.5 times its size, email, the artist and Other
+about their size, and paid 0.63 of its size). A group the basket has nothing
+on takes nothing, so the switch never gives a basket a paid budget.
 
 ## 2. The inputs (Target setting tab)
 

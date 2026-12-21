@@ -126,6 +126,18 @@ nothing else to spread it over keeps its volume in place, split over the channel
 launch's overall mix, so a series keeps its shape; the untracked rows stay apart, as the TL
 cards hold them; totals by step are kept to the figure.
 
+From 21 December 2026 the signups are shared by who signed up (docs/METHODOLOGY.md §1.3). The
+TL events feed marks each event with `account_known` (the account was made 24 hours or more
+before its first signup or purchase on the launch), `etl/aggregate_tl.py` writes the signups by
+new accounts beside each signup count (`signups_new` and the like in `tl_daily.csv` and
+`tl_hourly.csv`; `signups_new` and `converted_new` in `data/tl_signups_by_product.csv`), and
+`etl/tl.py` reads them apart from the frames (`split_new`), so the cards read the counts they
+always read. Direct's signups by new accounts go to every channel in proportion to its own new
+accounts in the step, Avant Arte's social counted `SOCIAL_NEW_WEIGHT` times; its signups by
+accounts that already existed go to the channels that are not paid. The sessions, and the
+window's orders and units (a buyer who never signed up has no signup to read), are shared on the
+whole mix as before, and organic search stays a channel on a timed launch.
+
 The basket is read the same way: the panel is built a second time from the spread frames, so
 every by-channel median - signups, sessions and units by group, the session -> signup and
 session -> sale rates, the signup -> order rates by kind, the window's non-signup units - is on
@@ -402,6 +414,22 @@ running in hours from the sales open (`clock: {unit: "hour"}`; the day helpers i
 | Entries by country | not on a timed launch |
 | Actual vs target | the waterfall from the target to the units today (the projection at close) |
 | Pre-window signups | a card of its own, timed launches only: the pre-window's result once the window has opened |
+
+**The two campaigns and the overall paid ROI (`paid.prelaunch`, `paid.overall`).** The Paid ROI
+row above reads the launch campaign alone (its name says Purchases) on its own days of spend,
+credited only with paid buyers who had not signed up. The sign-up campaign is read apart as the
+pre-launch ROI: its whole spend against the pieces its paid signups have bought, the paid
+signups who have ordered at the window's pieces per order. The overall ROI sums the two. Since
+21 December 2026 both counts take every paid sale since the sales opened, so the overall adds
+up to all of paid's pieces: the sign-up row counts the paid signups made once the sales were
+open, and those of them who ordered, beside the ones made before (until then a signup made in
+the window that went on to order was in neither row); and the overall's launch row counts the
+paid buyers without a signup from the sales open to the end of the settle, not only on the
+days between the launch campaign's first spend and the close, with that campaign's spend over
+the same span, so a campaign that ran on past the stated close is charged for the days whose
+buyers it is credited with. On the December 2026 Marina Abramović launch this moved the
+overall count, Direct spread, from 236.9 pieces to 260.8 (sign-up 218.2 to 232.3, launch 18.7
+to 28.5). The Paid ROI row's own daily series is unchanged.
 
 Orders, pieces per order, awaiting payment with its value, the private-room and cancelled units
 and the feed's purchase events as the cross-check stay in the snapshot's `sales` block (the
