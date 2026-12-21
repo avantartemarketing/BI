@@ -682,6 +682,84 @@ async function resolveMention(pm) {
   }
 }
 
+// ---------------------------------------------------------------- the workspace's channels
+
+/* The workspace's public channels, for the pre-announcement check's channel
+ * finder (server/prelaunch.js): name, topic, purpose, size and age, archived
+ * ones left out. `external` marks a channel shared with another company
+ * (Slack Connect), which the finder never picks: the figures are internal.
+ * Needs the channels:read scope; without it the error says so. */
+async function listChannels() {
+  const out = [];
+  let cursor = "";
+  try {
+    do {
+      const j = await slackApi("conversations.list", { types: "public_channel", exclude_archived: "true", limit: "1000", ...(cursor ? { cursor } : {}) });
+      for (const c of j.channels || []) {
+        if (!c || !c.name || c.is_archived) continue;
+        out.push({
+          id: c.id, name: c.name,
+          topic: String((c.topic && c.topic.value) || "").slice(0, 200), purpose: String((c.purpose && c.purpose.value) || "").slice(0, 200),
+          members: Number(c.num_members) || 0,
+          created: c.created ? new Date(c.created * 1000).toISOString().slice(0, 10) : null,
+          external: !!(c.is_ext_shared || c.is_pending_ext_shared),
+        });
+      }
+      cursor = (j.response_metadata && j.response_metadata.next_cursor) || "";
+    } while (cursor);
+  } catch (e) {
+    if (e.code === "missing_scope") throw Object.assign(new Error("the Slack app cannot list channels: add the channels:read scope and reinstall it"), { code: e.code });
+    throw e;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- the Airtable figures to confirm
+
+/* The pre-announcement check's message (server/prelaunch.js): what Airtable
+ * holds for the launch's deal, work by work, for the project manager to
+ * confirm before the launch is announced. Unlike composeEconomicsBlocks it
+ * reads Airtable's own figures (the works on inputs.json's sourced block),
+ * not the page's, so a launch nobody has set up yet can be asked about and
+ * nothing typed on the Target setting tab stands in the way: the question
+ * is whether Airtable is right. A blank reads "not filled in", so the gap
+ * is seen. `products` are the works as sourced_inputs keeps them, `pm`
+ * {mention, label} or null, `announce` the ISO day. */
+function composeAirtableEconomicsBlocks({ artist, title = "", announce = null, products = [], pm = null, link = null, today } = {}) {
+  const eur = (v) => "€" + num(v).toLocaleString("en-GB", { maximumFractionDigits: 0 });
+  const price = (p) => (!finite(p.unit_price) ? BLANK : p.currency && p.currency !== "EUR" ? `${num(p.unit_price).toLocaleString("en-GB")} ${p.currency}` : eur(p.unit_price));
+  const money = (v) => (finite(v) ? eur(v) : BLANK);
+  const shares = (pairs) => { const got = pairs.filter(([, v]) => finite(v)).map(([k, v]) => `${k} ${pct(v)}`); return got.length ? got.join(", ") : BLANK; };
+  const works = (Array.isArray(products) ? products : []).filter(Boolean);
+  const names = shortNames(works.map((p) => String(p.name || "Work")));
+  const rows = works.map((p, i) => [
+    raw(names[i]), raw(price(p)), raw(money(p.aa_profit_per_unit)), raw(money(p.artist_profit_per_unit)),
+    raw(shares([["AA", p.aa_profit_share], ["Artist", p.artist_profit_share], ["Partner", p.partner_profit_share]])),
+    raw(shares([["AA", p.aa_revenue_share], ["Artist", p.artist_revenue_cut]])),
+  ]);
+  const table = {
+    type: "table",
+    column_settings: [{ is_wrapped: true, align: "left" }, ...Array.from({ length: 5 }, () => ({ align: "right" }))],
+    rows: [[raw("Work"), raw("Price"), raw("AA profit per unit"), raw("Artist profit per unit"), raw("Profit share"), raw("Revenue share")], ...rows],
+  };
+  const gaps = works.some((p) => !finite(p.aa_profit_per_unit) || !finite(p.artist_profit_per_unit)
+    || ![p.aa_profit_share, p.artist_profit_share, p.aa_revenue_share, p.artist_revenue_cut].some(finite));
+  const who = pm && pm.mention ? `${pm.mention} please` : pm && pm.label ? `${pm.label}, please` : "Please";
+  const ask = `${who} check these are correct and confirm in thread, or correct them in Airtable.${gaps ? " Some are not filled in yet." : ""} They feed our paid ROI model.`;
+  const when = today || new Date().toISOString().slice(0, 10);
+  const head = `*${artist}${title ? ` · ${title}` : ""}*${announce ? `, announcing ${fmtDay(announce)}` : ""}`;
+  const blocks = [
+    { type: "header", text: { type: "plain_text", text: `Unit economics to confirm · ${artist}`.slice(0, 150) } },
+    section(head),
+    section("This is what Airtable holds today, per unit:"),
+    table,
+    section(ask),
+    context(`Figures from Airtable. Sent by the dashboard on ${fmtDay(when)}, ahead of the announcement${link ? ` · <${link}|Target setting>` : ""}.`),
+  ];
+  return { text: `${artist}: unit economics to confirm${pm && pm.label ? `, ${pm.label} please` : ""}`, blocks };
+}
+const BLANK = "not filled in";
+
 // ---------------------------------------------------------------- posting
 
 const HINTS = {
@@ -722,5 +800,5 @@ const channelNameOk = (name) => CHANNEL_RE.test(String(name ?? "").trim().replac
 
 module.exports = {
   stateFor, setChannel, setSlack, recordPost, recordEconomicsPost, stateWarning, channelNameOk, composeSellThroughBlocks,
-  composeEconomicsBlocks, pmKind, resolveMention, shortNames, sharedPrefix, postMessage, STATE_PATH,
+  composeEconomicsBlocks, composeAirtableEconomicsBlocks, listChannels, pmKind, resolveMention, shortNames, sharedPrefix, postMessage, STATE_PATH,
 };

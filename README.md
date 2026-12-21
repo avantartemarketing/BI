@@ -1076,6 +1076,40 @@ the button's reply rather than holding the post back.
 looks nobody up); the post is recorded on the entry as `lastEconomicsAt` and `lastEconomicsBy`,
 apart from the sell-through posts.
 
+### The pre-announcement check
+
+Two days before a launch is announced, the service does two things by itself (`server/prelaunch.js`,
+asked for on 21 December 2026). If the release has no Slack channel, it works one out and saves it,
+as if typed on the Target setting tab. Then it posts what Airtable holds for the launch's deal to
+that channel - per work the price, Avant Arte's and the artist's profit per unit, the profit share
+and the revenue share, a blank reading "not filled in" - and asks the project manager to confirm in
+thread or correct Airtable (`composeAirtableEconomicsBlocks`). It reads Airtable's own figures (the
+works on `inputs.json`'s `sourced` block), not the page's, so a launch nobody has set up is covered.
+
+- **When.** From two days before the announcement (the page's `windowStart`) to the announcement day,
+  a due day on a weekend moving back to the Friday; only on weekdays inside `PRELAUNCH_HOURS`
+  (default `9-17`, London). It looks every half hour. A launch whose announcement date is a stand-in
+  (Airtable has none) is left alone.
+- **The channel finder.** It lists the workspace's public channels (the Slack app needs the
+  `channels:read` scope: add it, reinstall, replace `SLACK_BOT_TOKEN`), keeps those carrying the
+  artist's name or the campaign code, and asks the model (`ANTHROPIC_API_KEY`, `PRELAUNCH_MODEL`,
+  else the Agent's) which is the launch's, with each channel's topic, purpose, size and age. The
+  answer is taken only when the model says it is sure and names a channel on that shortlist. A
+  channel shared with another company is never offered. Without the key, a channel is taken only
+  when it is the single one carrying the artist's name.
+- **When it cannot tell,** nothing is posted and nothing is guessed: one line goes to
+  `SLACK_ALERT_CHANNEL` naming the launch and the channels it could be. Set the channel on the tab
+  and the figures follow on the next look.
+- **Who is asked.** The project manager typed on the tab, else Airtable's PM Slack ID; with neither
+  they are named without a mention and the alert channel is told.
+- **Once only.** What was done is kept in `PRELAUNCH_STATE_PATH` (default `prelaunch.json` beside
+  the Slack channels' document, so on the same disk), and a launch whose unit economics were
+  already sent, by this or by the tab's button, is not sent again.
+- `GET /api/prelaunch` lists the launches to come, the day each falls due and what has been done.
+  `POST /api/prelaunch/run` (admins) runs it now: `{dryRun: true}` saves and posts nothing and
+  returns what it would do, `{id}` takes one launch whether or not it is due.
+  `PRELAUNCH_CHECK=off` switches the whole thing off. `node tests/prelaunch.mjs` is the check.
+
 ## Deploying on Render
 
 The repo ships `render.yaml` - create a Blueprint service from the repo and Render will
