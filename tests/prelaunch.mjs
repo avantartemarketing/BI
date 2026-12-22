@@ -3,9 +3,11 @@
  *
  * Two days before a launch is announced: a launch without a channel has one
  * worked out from the workspace's channels and saved, and Airtable's deal
- * goes there with the project manager mentioned, once. A launch the finder
- * cannot place is not guessed at: nothing is posted and the alert channel
- * hears why, once. A channel shared with another company is never offered.
+ * goes there with the project manager mentioned, once. A channel the model
+ * was not sure of is still used, as its best guess, and the alert channel
+ * is told where the figures went. Only a launch no channel has anything to
+ * do with is held, and the alert channel hears why, once. A channel shared
+ * with another company is never offered.
  *
  *   node tests/prelaunch.mjs
  */
@@ -129,12 +131,15 @@ check(/€650/.test(body) && /€700/.test(body) && /AA 50%, Artist 50%/.test(bo
 check(/not filled in/.test(body) && /Some are not filled in yet/.test(body), "a blank in Airtable is said, not hidden");
 check(/Blue/.test(body) && /Red/.test(body), "a row per work");
 
-// Koons: the model was not sure, so nothing is posted and the alert channel hears why
-check(got.koons_x.outcome === "held" && /could not be worked out/.test(got.koons_x.reason), `Koons held: ${JSON.stringify(got.koons_x).slice(0, 240)}`);
-check(!slack.stateFor("koons_x") && to("koons-le-27").length === 0 && to("jeff-koons").length === 0, "no channel saved and nothing posted for Koons");
-check(to("bi-alerts").some((p) => /Jeff Koons/.test(p.text) && /#jeff-koons/.test(p.text) && /#koons-le-27/.test(p.text)), "the alert names the launch and the channels it could be");
-// Harland Miller: a channel that was never on the shortlist is not taken, whatever the model says
-check(got.miller_x.outcome === "held" && !slack.stateFor("miller_x") && to("general").length === 0, `an answer off the shortlist is refused: ${JSON.stringify(got.miller_x).slice(0, 200)}`);
+// Koons: the model was not sure, so its best guess is used and the alert channel is told
+check(got.koons_x.outcome === "posted" && got.koons_x.channel === "koons-le-27" && got.koons_x.channelFound.sure === false, `Koons posted on a best guess: ${JSON.stringify(got.koons_x).slice(0, 240)}`);
+check(to("koons-le-27").length === 1 && /Claudia Hall, please check/.test(JSON.stringify(to("koons-le-27")[0])), "the figures go to the guessed channel, a PM without a Slack ID named");
+check(to("bi-alerts").some((p) => /Jeff Koons/.test(p.text) && /#koons-le-27 on a best guess/.test(p.text)), "the alert says where the figures went and that it was a guess");
+check(to("bi-alerts").some((p) => /Jeff Koons/.test(p.text) && /nobody was mentioned/.test(p.text)), "and that nobody was mentioned");
+check(!to("bi-alerts").some((p) => /Pejac/.test(p.text)), "a channel the model was sure of raises no alert");
+// Harland Miller: a channel that was never on the shortlist is not taken, whatever the model says; the artist's own stands in
+check(got.miller_x.outcome === "posted" && got.miller_x.channel === "harland-miller" && to("general").length === 0, `an answer off the shortlist is not used: ${JSON.stringify(got.miller_x).slice(0, 200)}`);
+check(/AA 30%, Artist 70%/.test(JSON.stringify(to("harland-miller"))), "the revenue share is shown for a revenue deal");
 // no channel carries the artist's name: the model is not asked at all
 check(got.nobody_x.outcome === "held" && /no public channel/.test(got.nobody_x.reason) && !asked.some((a) => a.id === "nobody_x"), `no candidates, no question: ${JSON.stringify(got.nobody_x).slice(0, 200)}`);
 
@@ -144,27 +149,20 @@ r = await prelaunch.run({ now: new Date("2027-01-04T10:30:00Z"), deps: { ask } }
 check(r.results.find((x) => x.id === "pejac_x").outcome === "already sent", "Pejac is not sent twice");
 check(!seen.some((s) => s.path.endsWith("postMessage")), `and a held launch is not reported twice (${seen.filter((s) => s.path.endsWith("postMessage")).length} posts)`);
 
-// ---- a person sets the channel for Koons: the figures follow on the next run, the PM named without a mention
-slack.setSlack("koons_x", { channel: "jeff-koons" }, "someone@example.com");
+// ---- a person sets the channel for the held launch: the figures follow on the next run
+slack.setSlack("nobody_x", { channel: "general" }, "someone@example.com");
 seen.length = 0;
 r = await prelaunch.run({ now: new Date("2027-01-04T11:00:00Z"), deps: { ask } });
-const koons = seen.filter((s) => s.path.endsWith("postMessage")).map((s) => s.json);
-check(r.results.find((x) => x.id === "koons_x").outcome === "posted" && koons.some((p) => p.channel === "#jeff-koons" && /Claudia Hall, please check/.test(JSON.stringify(p))),
-  "a channel set by hand is used as it is, and a PM without a Slack ID is named");
-check(koons.some((p) => p.channel === "#bi-alerts" && /nobody was mentioned/.test(p.text)), "and the alert channel hears that nobody was mentioned");
-
-// ---- a revenue deal reads as one
-slack.setSlack("miller_x", { channel: "harland-miller" }, "someone@example.com");
-seen.length = 0;
-await prelaunch.run({ now: new Date("2027-01-04T11:30:00Z"), deps: { ask } });
-check(/AA 30%, Artist 70%/.test(JSON.stringify(seen.filter((s) => s.path.endsWith("postMessage")).map((s) => s.json))), "the revenue share is shown for a revenue deal");
+check(r.results.find((x) => x.id === "nobody_x").outcome === "posted" && seen.some((x) => x.path.endsWith("postMessage") && x.json.channel === "#general"), "a channel set by hand is used as it is");
 
 // ---- without the model: only a channel named for the artist and nothing else
 const none = { ask: async () => null };
 let f = await prelaunch.findChannel({ artist: "Harland Miller", works: [], campaignCode: null }, none);
-check(f.channel === "harland-miller" && f.by === "name", `no model, the one channel carrying the artist's name: ${JSON.stringify(f)}`);
+check(f.channel === "harland-miller" && f.by === "name" && f.sure === true, `no model, the one channel carrying the artist's name: ${JSON.stringify(f)}`);
 f = await prelaunch.findChannel({ artist: "Pejac", works: [], campaignCode: null }, none);
-check(f.channel === null, `no model, several that could be: ${JSON.stringify(f)}`);
+check(f.channel === "pejac" && f.sure === false, `no model, several that could be: the shortest, as a guess: ${JSON.stringify(f)}`);
+f = await prelaunch.findChannel({ artist: "Mark Koons", works: [], campaignCode: null }, none);
+check(f.channel === null, `no model, and only a word of the name matches: no guess: ${JSON.stringify(f)}`);
 
 // ---- what is coming
 const status = prelaunch.status(monday10);

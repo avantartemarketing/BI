@@ -21,14 +21,16 @@
  * Without one, the finder lists the workspace's public channels, keeps
  * those carrying the artist's name (or the campaign code), and asks the
  * model which is this launch's, with each channel's topic, purpose, size
- * and age. The answer is taken only when the model says it is sure and
- * names a channel on the shortlist; then it is saved as the release's
- * channel, as if typed on the tab, and says who put it there. A channel
- * shared with another company is never offered: the figures are internal.
- * Without the model's key the finder takes a channel only when a single
- * channel carries the artist's name at all and is named for them alone. Anything short of that is
- * not a guess: nothing is posted, and one line goes to SLACK_ALERT_CHANNEL
- * naming the launch and the channels it could not choose between.
+ * and age. The model gives its best guess and says whether it is sure (the
+ * repository owner, 21 December 2026: "it should make its best guess");
+ * any channel on the shortlist is taken, saved as the release's channel as
+ * if typed on the tab, with who put it there. A guess the model was not
+ * sure of is still used, and one line to SLACK_ALERT_CHANNEL says where
+ * the figures went and why, so a wrong one is caught. A channel shared
+ * with another company is never offered: the figures are internal. Without
+ * the model the best guess is the shortest channel carrying the artist's
+ * whole name. Only when no channel has anything to do with the artist is
+ * nothing posted, and the alert channel is told.
  *
  * The message is slack.composeAirtableEconomicsBlocks: Airtable's own
  * figures for the launch's works (inputs.json's sourced block), so a launch
@@ -160,22 +162,27 @@ function shortlist(launch, channels, max = 25) {
   scored.sort((a, b) => b.score - a.score || a.c.name.length - b.c.name.length);
   return scored.slice(0, max).map((x) => x.c);
 }
-/* without the model: only when one channel carries the artist's name at all, and is named for them and nothing else */
+/* without the model: the best guess is the shortest channel carrying the
+ * artist's whole name (the shortlist's order); sure only when it is the one
+ * candidate and named for them alone */
 function plainPick(launch, candidates) {
-  return candidates.length === 1 && squash(candidates[0].name) === squash(launch.artist)
-    ? { channel: candidates[0].name, reason: "the only channel carrying the artist's name" } : null;
+  const whole = squash(launch.artist);
+  const named = candidates.filter((c) => whole && squash(c.name).includes(whole));
+  if (!named.length) return null;
+  const sure = candidates.length === 1 && squash(named[0].name) === whole;
+  return { channel: named[0].name, sure, reason: sure ? "the only channel carrying the artist's name" : "the shortest channel carrying the artist's name; the model was not available to choose" };
 }
 
 const FINDER_SYSTEM = `You match an art launch to the Slack channel its team works in, at Avant Arte, a company that publishes limited editions with artists.
 
-Each artist usually has one channel named for them, where the people working with that artist talk. A launch sometimes has a channel of its own, often with the work's title or the kind of launch in its name ("tl" is a timed launch, "le" a limited edition). Other channels carrying an artist's name are for something else: an exhibition, insurance, shipping, a production job (names starting "project-"), or a different launch.
+Each artist usually has one channel named for them, where the people working with that artist talk. A launch sometimes has a channel of its own, often with the work's title or the kind of launch in its name ("tl" is a timed launch, "le" a limited edition). An artist's channel is often still named as it was when the deal was being pitched: a channel ending "-pitch" is that artist's working channel, where the team carries on once the deal is signed, and for an artist's estate the channel ending "-estate" is the artist's channel (the repository owner confirmed both on 21 December 2026). Other channels carrying an artist's name are for something else: content work ("-content"), an exhibition, insurance, shipping, a production job (names starting "project-"), or a different launch.
 
-Pick the channel where this launch's own team would expect a question about its pricing and profit split: the launch's own channel when one clearly exists for this launch, otherwise the artist's channel. Choose only from the channels listed. The message is commercially sensitive, so say you are sure only when one channel is plainly right; when two could be, or none fits, answer with no channel.`;
+Pick the channel where this launch's own team would expect a question about its pricing and profit split: the launch's own channel when one clearly exists for this launch, otherwise the artist's channel. Choose only from the channels listed, and always give your best guess: name the likeliest channel even when two could be right. Say you are sure only when one channel is plainly right. Answer with no channel only when none of those listed has anything to do with this artist.`;
 const FINDER_SCHEMA = {
   type: "object", additionalProperties: false, required: ["channel", "sure", "reason"],
   properties: {
-    channel: { type: ["string", "null"], description: "The chosen channel's name exactly as listed, or null when none can be chosen." },
-    sure: { type: "boolean", description: "True only when the channel is plainly this launch's." },
+    channel: { type: ["string", "null"], description: "The best guess: a channel's name exactly as listed. Null only when no listed channel has anything to do with the artist." },
+    sure: { type: "boolean", description: "True only when the channel is plainly this launch's; false for a best guess." },
     reason: { type: "string", description: "One short sentence a colleague could read." },
   },
 };
@@ -207,9 +214,9 @@ async function askModel(launch, candidates) {
   const text = (msg.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
   try { return JSON.parse(text); } catch { return { channel: null, sure: false, reason: "the model's answer could not be read" }; }
 }
-/* The launch's channel, worked out: {channel, reason, by} when one is
- * plainly right, else {channel: null, reason, candidates} and nothing is
- * guessed. */
+/* The launch's channel, worked out: {channel, sure, reason, by}, the best
+ * guess among the shortlist; {channel: null, reason, candidates} only when
+ * no channel has anything to do with the artist. */
 async function findChannel(launch, { listChannels = slack.listChannels, ask = askModel } = {}) {
   const candidates = shortlist(launch, await listChannels());
   const names = candidates.map((c) => c.name);
@@ -220,12 +227,15 @@ async function findChannel(launch, { listChannels = slack.listChannels, ask = as
   }
   if (answer) {
     const pick = names.find((n) => n === String(answer.channel || "").replace(/^#/, ""));
-    if (pick && answer.sure === true && slack.channelNameOk(pick)) return { channel: pick, reason: String(answer.reason || "").slice(0, 300), by: "model" };
-    return { channel: null, reason: String(answer.reason || "the model was not sure").slice(0, 300), candidates: names };
+    if (pick && slack.channelNameOk(pick)) return { channel: pick, sure: answer.sure === true, reason: String(answer.reason || "").slice(0, 300), by: "model" };
+    // a channel that was never on the shortlist: the name's best guess stands in
+    const fallback = answer.channel ? plainPick(launch, candidates) : null;
+    if (fallback && slack.channelNameOk(fallback.channel)) return { ...fallback, sure: false, by: "name" };
+    return { channel: null, reason: String(answer.reason || "no listed channel fits").slice(0, 300), candidates: names };
   }
-  const only = plainPick(launch, candidates);
-  if (only && slack.channelNameOk(only.channel)) return { ...only, by: "name" };
-  return { channel: null, reason: "more than one channel could be the launch's and the model was not available to choose", candidates: names };
+  const guess = plainPick(launch, candidates);
+  if (guess && slack.channelNameOk(guess.channel)) return { ...guess, by: "name" };
+  return { channel: null, reason: "no channel carries the artist's whole name and the model was not available to choose", candidates: names };
 }
 
 // ---------------------------------------------------------------- one launch
@@ -273,7 +283,7 @@ async function handle(launch, { dryRun = false, today, deps = {} } = {}) {
     }
     if (!dryRun) {
       st = slack.setSlack(launch.id, { channel: found.channel }, FINDER);
-      note(launch.id, { channel: found.channel, channelReason: found.reason, channelBy: found.by });
+      note(launch.id, { channel: found.channel, channelReason: found.reason, channelBy: found.by, channelSure: !!found.sure });
     }
   }
   const channel = (st && st.channel) || found.channel;
@@ -281,7 +291,7 @@ async function handle(launch, { dryRun = false, today, deps = {} } = {}) {
   const { text, blocks } = slack.composeAirtableEconomicsBlocks({
     artist: launch.artist, title: launch.title, announce: launch.announce, products: launch.works, pm, link: link(launch.id), today,
   });
-  const out = { ...base, channel, channelFound: found ? { by: found.by, reason: found.reason } : null, to: pm ? pm.label : null };
+  const out = { ...base, channel, channelFound: found ? { by: found.by, sure: !!found.sure, reason: found.reason } : null, to: pm ? pm.label : null };
   if (dryRun) return { ...out, outcome: "would post", text, blocks };
   try {
     await slack.postMessage(channel, text, blocks);
@@ -290,6 +300,7 @@ async function handle(launch, { dryRun = false, today, deps = {} } = {}) {
   }
   note(launch.id, { postedAt: new Date().toISOString(), channel, to: pm ? pm.label : null, held: null });
   slack.recordEconomicsPost(launch.id, "the pre-announcement check");
+  if (found && !found.sure) await alert(`Pre-announcement check: the figures for ${launch.releaseName} went to #${channel} on a best guess (${found.reason}). If that is the wrong channel, change it on the Target setting tab.`);
   if (!pm || !pm.mention) await alert(`Pre-announcement check: the figures for ${launch.releaseName} went to #${channel}, but nobody was mentioned: Airtable has no PM Slack ID for it.`);
   return { ...out, outcome: "posted" };
 }

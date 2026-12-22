@@ -1096,12 +1096,16 @@ works on `inputs.json`'s `sourced` block), not the page's, so a launch nobody ha
   `channels:read` scope: add it, reinstall, replace `SLACK_BOT_TOKEN`), keeps those carrying the
   artist's name or the campaign code, and asks the model (`ANTHROPIC_API_KEY`, `PRELAUNCH_MODEL`,
   else the Agent's) which is the launch's, with each channel's topic, purpose, size and age. The
-  answer is taken only when the model says it is sure and names a channel on that shortlist. A
-  channel shared with another company is never offered. Without the key, a channel is taken only
-  when it is the single one carrying the artist's name.
-- **When it cannot tell,** nothing is posted and nothing is guessed: one line goes to
-  `SLACK_ALERT_CHANNEL` naming the launch and the channels it could be. Set the channel on the tab
-  and the figures follow on the next look.
+  model gives its best guess and says whether it is sure; any channel on that shortlist is taken
+  (the owner, 21 December 2026: "it should make its best guess"). A channel ending `-pitch` or
+  `-estate` is read as the artist's working channel. A channel shared with another company is
+  never offered. Without the key, the guess is the shortest channel carrying the artist's whole name.
+- **A guess is said.** When the model was not sure, the figures still go, and one line to
+  `SLACK_ALERT_CHANNEL` says which channel they went to and why, so a wrong one is caught and
+  changed on the tab.
+- **When no channel has anything to do with the artist,** nothing is posted: one line goes to
+  `SLACK_ALERT_CHANNEL` naming the launch. Set the channel on the tab and the figures follow on
+  the next look.
 - **Who is asked.** The project manager typed on the tab, else Airtable's PM Slack ID; with neither
   they are named without a mention and the alert channel is told.
 - **Once only.** What was done is kept in `PRELAUNCH_STATE_PATH` (default `prelaunch.json` beside
