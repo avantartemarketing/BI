@@ -115,6 +115,9 @@ app.delete("/api/users/:email", (req, res) => {
 
 app.get("/api/index", (_req, res) => res.sendFile(path.join(DATA, "index.json")));
 app.get("/api/curves", (_req, res) => res.sendFile(path.join(DATA, "curves.json")));
+// the Instagram page (web/src/Social.jsx): built by etl/social.py from the weekly
+// Emplifi and Meta exports and committed (docs/SOCIAL.md)
+app.get("/api/social", (_req, res) => res.sendFile(path.join(ROOT, "data", "social", "social.json")));
 // Targeted releases live in releases/ (committed - the boot-time fallback);
 // actuals-only pages for everything else in derived/ (rebuilt every refresh,
 // not committed). A release the index lists but neither dir has is one the

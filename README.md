@@ -12,6 +12,8 @@ docs/DATA_MODEL.md      the specification: target model, benchmarks, across-time
                         paid model, draw-entry semantics, metric map, data-quality register
 docs/BENCHMARK_SPEC.md  the benchmark / target / stretch contract: basket medians, the even
                         uplift K, the snapshot additions, the drawing grammar
+docs/SOCIAL.md         the Instagram page: the weekly Emplifi and Meta exports, etl/social.py,
+                        the OKRs it tracks and what is still open
 docs/PLAN_MODEL.md      the plan model: a launch read by the comms that go out, built beside the
                         clock and on the launch page behind its Targets from switch (the feeds,
                         the price list, the back-test, the plan-based view)
