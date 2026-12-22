@@ -232,13 +232,13 @@ function SeriesDots({ posts }) {
         lines={[{ v: 500, color: COL.GREY, da: "3 3" }, { v: 1000, color: COL.INK, da: "4 4" }]}
         legend={[{ n: "Part of a series", k: sw(C.car) }, { n: "Other NT carousel", k: sw(C.unl) }, { n: "1,000 follows", k: lk(COL.INK, "dashed") }]}
         aria="Follows for every NT carousel since January 2025, with lines at 500 and 1,000" />
-      <table>
-        <thead><tr><th>Series (Emplifi label)</th><th>Posts</th><th>Median follows</th><th>Best post</th></tr></thead>
+      <div style={{ overflowX: "auto" }}><table>
+        <thead><tr><th>Series</th><th>Posts</th><th>Median follows</th><th>Best post</th></tr></thead>
         <tbody>
           {series.map((s) => <tr key={s.name}><td>{s.name}</td><td>{s.posts}</td><td>{k(s.med)}</td><td>{k(s.best)}</td></tr>)}
           {!series.length && <tr><td colSpan={4} className="sc-muted">No series labelled yet.</td></tr>}
         </tbody>
-      </table>
+      </table></div>
       <Note>A series is read from its Emplifi label, so give every new acquisition-led series its own label before the first post goes out.</Note>
     </Card>
   );
@@ -397,11 +397,12 @@ function Categories({ posts }) {
   }));
   const a = ax(Math.max(...series.flatMap((s) => s.vals).filter((v) => v != null)));
   return (
-    <Card wide title="Content categories compared" seg={<span className="sc-segs">
+    <Card wide title="Content categories compared">
+      <div className="sc-segs">
       <Seg label="Metric" value={m} onChange={setM} options={[["follows", "Follows"], ["views", "Views"], ["reach", "Reach"], ["engagements", "Engagements"], ["shares", "Shares"], ["saves", "Saves"]]} />
       <Seg label="Measure" value={how} onChange={setHow} options={[["mean", "Average"], ["median", "Median"], ["total", "Total"]]} />
       <Seg label="Period" value={per} onChange={setPer} options={[["month", "Monthly"], ["quarter", "Quarterly"]]} />
-    </span>}>
+      </div>
       <LineChart H={280} n={keys.length} ymax={a.ymax} yticks={a.ticks} yfmt={k} xticks={ticksFor(labels)} series={series}
         title={(i) => labels[i]} rows={(i) => series.map((s) => ({ n: s.name, v: k(s.vals[i]), k: sw(s.color) }))}
         aria="The chosen metric per period for NT, campaign and artist acquisition posts" />
@@ -416,10 +417,11 @@ function Campaigns({ campaigns }) {
   const rows = [...campaigns].sort((a, b) => (sort === "first" ? (a.first < b.first ? 1 : -1) : b[sort] - a[sort]));
   const shown = all ? rows : rows.slice(0, 20);
   return (
-    <Card wide title="Campaigns on @avant.arte" seg={<span className="sc-segs">
+    <Card wide title="Campaigns on @avant.arte">
+      <div className="sc-segs">
       <Seg label="Sort by" value={sort} onChange={setSort} options={[["first", "Newest"], ["views", "Views"], ["engagements", "Engagements"]]} />
       <Seg label="Rows" value={all ? "all" : "20"} onChange={(v) => setAll(v === "all")} options={[["20", "Top 20"], ["all", `All ${rows.length}`]]} />
-    </span>}>
+      </div>
       <div style={{ overflowX: "auto" }}>
         <table>
           <thead><tr><th>Campaign code</th><th>First post</th><th>Feed posts</th><th>Stories</th><th>Views</th><th>Engagements</th></tr></thead>
