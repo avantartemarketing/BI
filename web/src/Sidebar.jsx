@@ -1,13 +1,13 @@
 /* The sidebar: the workspace menu (methodology, sign out) and the search at
  * the top, the two pages every reader has (the Agent's chat, which is the
- * home page, and the full releases list), then In flight, Upcoming and Recent. A row is the
+ * home page, the full releases list and the Instagram page), then In flight, Upcoming and Recent. A row is the
  * release's type as a tag in its state colour (LE or TL; grey outline without
  * targets), the artist, and the days to launch on the right (the day it
  * launched under Recent); a slim hover card says the status, the pace against
  * target and when the release closes or opens. On a phone it is a drawer the
  * page's menu button opens. */
 import React, { useState } from "react";
-import { Agent as AgentIcon, Caret, Caret8, Search, Releases as ReleasesIcon, Book, Key, SignOut } from "./icons.jsx";
+import { Agent as AgentIcon, Caret, Caret8, Search, Releases as ReleasesIcon, Book, Key, SignOut, Insta } from "./icons.jsx";
 import { Badge, Menu, MenuItem, useMenu } from "./ui.jsx";
 import { byLaunch, byLaunched, launchWords, nameOf, rowState, stateColor, statusWord, typeOf, TYPE_WORD, vsTarget, whenWords } from "./rows.mjs";
 
@@ -30,7 +30,7 @@ function Row({ r, asOf, on, onPick, onHover, onLeave }) {
   );
 }
 
-export default function Sidebar({ groups, asOf, currentId, view, me, open, onClose, onPick, onHome, onReleases, onPermissions, onSearch }) {
+export default function Sidebar({ groups, asOf, currentId, view, me, open, onClose, onPick, onHome, onReleases, onPermissions, onSocial, onSearch }) {
   const ws = useMenu();
   const [hov, setHov] = useState(null);   // { r, top }
   const onHover = (r, top) => setHov({ r, top });
@@ -57,6 +57,7 @@ export default function Sidebar({ groups, asOf, currentId, view, me, open, onClo
         <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <button className={`nv-row${view === "home" ? " on" : ""}`} aria-current={view === "home" ? "page" : undefined} onClick={onHome}><AgentIcon />Agent</button>
           <button className={`nv-row${view === "releases" ? " on" : ""}`} aria-current={view === "releases" ? "page" : undefined} onClick={onReleases}><ReleasesIcon />Releases</button>
+          <button className={`nv-row${view === "social" ? " on" : ""}`} aria-current={view === "social" ? "page" : undefined} onClick={onSocial}><Insta />Instagram</button>
         </div>
         {sections.map(([name, rows], i) => (
           <div key={name} style={{ display: "flex", flexDirection: "column", gap: 1 }}>

@@ -50,6 +50,7 @@ export const Expand = () => I('<path d="M9.5 3H13v3.5M13 3L9 7M6.5 13H3V9.5M3 13
 export const Hamburger = () => I('<path d="M2.5 4h11M2.5 8h11M2.5 12h11"></path>', 15, 1.5);
 export const Releases = () => I('<rect x="2" y="2.5" width="12" height="11" rx="2"></rect><path d="M2 6h12"></path>');
 export const Targets = () => I('<circle cx="8" cy="8" r="5.5"></circle><circle cx="8" cy="8" r="2.5"></circle>');
+export const Insta = () => I('<rect x="2.5" y="2.5" width="11" height="11" rx="3"></rect><circle cx="8" cy="8" r="2.6"></circle><circle cx="11.3" cy="4.7" r="0.4"></circle>');
 export const Book = () => I('<path d="M3 3.5h4a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 0 7 11.5H3z"></path><path d="M13 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1.5 1.5 0 0 1 1.5-1.5H13z"></path>');
 export const Key = () => I('<circle cx="5.5" cy="10.5" r="2.5"></circle><path d="M7.3 8.7L13 3M11 5l1.5 1.5M9.5 6.5L11 8"></path>');
 export const SignOut = () => I('<path d="M6 3H3.5v10H6"></path><path d="M10 5l3 3-3 3M13 8H6.5"></path>');

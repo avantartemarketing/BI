@@ -3,7 +3,7 @@
  * Overview, Targets and Agent tabs), the permissions page and the command
  * bar. The address carries where the reader is (nothing for the home page,
  * ?release=<id>, &tab=targets or &tab=agent, &basket=1, ?view=releases,
- * ?view=permissions) so a page can be shared or reloaded.
+ * ?view=permissions, ?view=social for the Instagram page) so a page can be shared or reloaded.
  *
  * Settings that hold for every release (Direct spread) live here and stick
  * per browser; a reading of one release (its horizon, its line) lives on its
@@ -15,6 +15,7 @@ import Releases from "./Releases.jsx";
 import ReleasePage from "./ReleasePage.jsx";
 import Permissions from "./Permissions.jsx";
 import AgentHome from "./AgentHome.jsx";
+import Social from "./Social.jsx";
 import { HOME, useAgentChat } from "./agentChat.js";
 import { sidebarGroups } from "./rows.mjs";
 
@@ -36,6 +37,7 @@ function readRoute() {
   const q = new URLSearchParams(window.location.search);
   const id = q.get("release");
   if (q.get("view") === "permissions") return { view: "permissions" };
+  if (q.get("view") === "social") return { view: "social" };
   if (id) return { view: "release", id, tab: TABS.includes(q.get("tab")) ? q.get("tab") : "overview", basket: q.get("basket") === "1" };
   if (q.get("view") === "releases") return { view: "releases" };
   return { view: "home" };   // nothing named opens the Agent's chat
@@ -43,6 +45,7 @@ function readRoute() {
 function writeRoute(r) {
   const q = new URLSearchParams();
   if (r.view === "permissions") q.set("view", "permissions");
+  else if (r.view === "social") q.set("view", "social");
   else if (r.view === "release" && r.id) { q.set("release", r.id); if (r.tab && r.tab !== "overview" && TABS.includes(r.tab)) q.set("tab", r.tab); if (r.basket) q.set("basket", "1"); }
   else if (r.view === "releases") q.set("view", "releases");
   const s = q.toString() ? "?" + q.toString() : "";
@@ -174,13 +177,15 @@ export default function App() {
     <>
       <div className="app">
         <Sidebar groups={groups} asOf={index && index.asOf} currentId={releaseId} view={route.view} me={me} open={nav} onClose={() => setNav(false)}
-          onPick={pick} onHome={() => go({ view: "home" })} onReleases={() => go({ view: "releases" })} onPermissions={() => go({ view: "permissions" })}
+          onPick={pick} onHome={() => go({ view: "home" })} onReleases={() => go({ view: "releases" })} onPermissions={() => go({ view: "permissions" })} onSocial={() => go({ view: "social" })}
           onSearch={() => setPalette(true)} />
         {route.view === "permissions" ? (
           <Permissions me={me} onMenu={() => setNav(true)} />
         ) : route.view === "release" ? (
           <ReleasePage snap={snap} snapError={snapError} actions={actions} row={current} asOf={index && index.asOf} st={st} route={route} setRoute={setRoute}
             directSpread={directSpread} setDirectSpread={setDirectSpread} compareTo={compareTo} setCompareTo={setCompareTo} targetsFrom={targetsFrom} setTargetsFrom={setTargetsFrom} countAs={countAs} setCountAs={setCountAs} onSaved={onSaved} onRefreshed={onRefreshed} onRefresh={startRefresh} onOpen={pick} onMenu={() => setNav(true)} chat={chat} />
+        ) : route.view === "social" ? (
+          <Social onMenu={() => setNav(true)} />
         ) : route.view === "releases" ? (
           <Releases groups={groups} asOf={index && index.asOf} onPick={pick} onMenu={() => setNav(true)} />
         ) : (
