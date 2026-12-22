@@ -215,23 +215,34 @@ function EngDots({ okr }) {
   );
 }
 
+/* the window the carousel chart shows: the latest month, quarter or year in the exports, or everything since follows begin */
+const WINDOWS = [["month", "This month"], ["quarter", "This quarter"], ["year", "This year"], ["all", "All time"]];
 function SeriesDots({ posts }) {
-  const car = posts.filter((p) => p.category === "NT" && p.format === "Carousel" && p.follows != null && p.date >= "2025-01-01");
-  const series = seriesOf(posts);
+  const [win, setWin] = useState("quarter");
+  const last = posts[posts.length - 1].date;
+  const start = win === "all" ? "2025-01-01" : win === "year" ? last.slice(0, 4) + "-01-01" : win === "month" ? last.slice(0, 7) + "-01"
+    : `${last.slice(0, 4)}-${String(Math.floor((+last.slice(5, 7) - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
+  const inWin = posts.filter((p) => p.date >= start);
+  const car = inWin.filter((p) => p.category === "NT" && p.format === "Carousel" && p.follows != null);
+  const series = seriesOf(inWin);
   const pts = car.map((p) => ({
     t: dayOf(p.date) / DAY, v: p.follows, color: p.series ? C.car : C.unl,
     title: `${shortDate(p.date)}${p.series ? " · " + p.series : ""}`, rows: [{ n: "Follows", v: k(p.follows) }, { n: p.caption.slice(0, 38) + "...", v: "" }],
   }));
   const top = Math.max(1000, ...pts.map((p) => p.v));
   const ymax = Math.ceil(top / 1000) * 1000;
-  const years = ["2025", "2026", "2027"].filter((y) => car.some((p) => p.date >= `${y}-01-01`) || y <= car[car.length - 1]?.date.slice(0, 4));
+  // the x axis: years over all time, months over a year or a quarter, weeks within a month
+  const xt = win === "all" ? ["2025", "2026", "2027"].filter((y) => `${y}-01-01` <= last).map((y) => [dayOf(`${y}-01-01`) / DAY, y])
+    : win === "month" ? car.filter((p, i, a) => i === 0 || p.week !== a[i - 1].week).map((p) => [dayOf(p.date) / DAY, shortDate(p.date)])
+    : [...new Set(car.map((p) => p.month))].map((m) => [Math.max(dayOf(m + "-01"), dayOf(car[0].date)) / DAY, mlab(m)]);
   return (
-    <Card title="Follows per NT carousel since 2025">
-      <Dots sqrt points={pts} ymax={ymax} yticks={[0, 100, 500, 1000, ymax > 3000 ? Math.round(ymax / 2000) * 1000 : null, ymax].filter((v, i, a) => v != null && a.indexOf(v) === i)}
-        xticks={years.map((y) => [dayOf(`${y}-01-01`) / DAY, y])}
+    <Card title="Follows per NT carousel">
+      <div className="sc-segs"><Seg label="Window" value={win} onChange={setWin} options={WINDOWS} /></div>
+      {pts.length === 0 ? <div className="sc-muted">No NT carousels with follows in this window yet.</div> : <Dots sqrt points={pts} ymax={ymax} yticks={[0, 100, 500, 1000, ymax > 3000 ? Math.round(ymax / 2000) * 1000 : null, ymax].filter((v, i, a) => v != null && a.indexOf(v) === i)}
+        xticks={xt}
         lines={[{ v: 500, color: COL.GREY, da: "3 3" }, { v: 1000, color: COL.INK, da: "4 4" }]}
         legend={[{ n: "Part of a series", k: sw(C.car) }, { n: "Other NT carousel", k: sw(C.unl) }, { n: "1,000 follows", k: lk(COL.INK, "dashed") }]}
-        aria="Follows for every NT carousel since January 2025, with lines at 500 and 1,000" />
+        aria="Follows for every NT carousel in the chosen window, with lines at 500 and 1,000" />}
       <div style={{ overflowX: "auto" }}><table>
         <thead><tr><th>Series</th><th>Posts</th><th>Median follows</th><th>Best post</th></tr></thead>
         <tbody>
