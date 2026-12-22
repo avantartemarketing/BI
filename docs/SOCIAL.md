@@ -57,11 +57,22 @@ that runs at least as late.
 | NT publishing volume +25% | NT feed posts per week | 9 a week |
 | Test 3+ acquisition-led carousel series | Series with 3+ posts at a median of 1,000+ follows | 3+ tested, 1+ hitting |
 
-## Open decisions
+## Decisions so far (22 December 2026)
 
-- Count a post for the OKRs only once it is 7+ days old? The median engagements tile shows both.
-- What the posts-per-week baseline of 7 counts: the exports give about 6.0-6.4 a quarter.
+- Every post counts as soon as it is out, with no 7-day wait: posts still gathering engagement are
+  caught up by the next weekly upload.
+- The charts over time (follows, follows per 1,000 reached, median engagements and reach, net
+  follower growth) share one switch: monthly, quarterly or yearly.
+- Mockup for review: https://claude.ai/artifact/V6tJgX4JLeSsFpbeJcmvUV (private until shared).
+  Not live yet; picked up in the new year.
+
+## Open questions
+
+- Posts-per-week baseline: the aim today is 1 NT post a day (7 a week), but the exports show about
+  6.0-6.4 a week (0.87 a day) every quarter. Check in January whether NT posts go out unlabelled or
+  under another label. The posts-per-week card shows posts a day beside the target.
 - Add @avantarteinsiders and X to the Emplifi export for campaign totals.
+- Set the Q1 2027 targets (`TARGETS` at the top of `web/src/Social.jsx`).
 
 ## Next builds
 

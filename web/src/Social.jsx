@@ -59,7 +59,6 @@ function okrOf(posts, asOf) {
   return {
     qk, qStart, weeks, nt, follows, pace: follows / weeks,
     medEng: median(nt.map((p) => p.engagements || 0)),
-    medEngMature: median(nt.filter((p) => p.mature).map((p) => p.engagements || 0)),
     perWeek: nt.length / weeks,
     seriesTested: series.length,
     seriesHit: series.filter((s) => s.posts >= TARGETS.seriesMinPosts && s.med >= TARGETS.seriesMed).length,
@@ -127,9 +126,10 @@ function Okrs({ posts, asOf, okr }) {
           ok={proj >= TARGETS.follows} okText={`on pace for ${k(proj)}`} badText={`on pace for ${k(proj)}`} />
         <Tile title="Median NT engagements" v={k(okr.medEng)} target={k(TARGETS.eng)}
           ok={gapEng >= 0} okText={`${k(gapEng)} above`} badText={`${k(-gapEng)} below`}
-          aside={okr.medEngMature != null ? `${k(okr.medEngMature)} counting posts 7+ days old` : null} />
+ aside="every post counted; each upload updates them" />
         <Tile title="NT posts per week" v={okr.perWeek.toFixed(1)} target={`${TARGETS.posts} a week`}
-          ok={gapVol >= 0} okText="on target" badText={`${(-gapVol).toFixed(1)} a week short`} />
+          ok={gapVol >= 0} okText="on target" badText={`${(-gapVol).toFixed(1)} a week short`}
+          aside={`${(okr.perWeek / 7).toFixed(2)} a day, against today's aim of 1`} />
         <Tile title="Series at 1,000+ follows" v={String(okr.seriesHit)} u={`of ${okr.seriesTested} tested`}
           target={`${TARGETS.seriesTests}+ tested, 1+ hitting`} ok={okr.seriesHit >= 1 && okr.seriesTested >= TARGETS.seriesTests}
           okText="met" badText={okr.seriesTested >= TARGETS.seriesTests ? "none at 1,000 yet" : `${TARGETS.seriesTests - okr.seriesTested} more to test`} />
@@ -187,7 +187,7 @@ function WeeklyVolume({ posts, asOf }) {
           { name: "Reels", color: C.reel, vals: cnt.map((c) => c.Reel + c.Image) },
           { name: "Images", color: C.img, vals: cnt.map((c) => c.Image || null) },
         ]}
-        refs={[{ name: `Target (${TARGETS.posts})`, color: COL.INK, da: "3 3", vals: weeks.map(() => TARGETS.posts) }]}
+        refs={[{ name: `Target (${TARGETS.posts})`, color: COL.INK, da: "3 3", vals: weeks.map(() => TARGETS.posts) }, { name: "Today's aim, 1 a day", color: COL.GREY, da: "1 4", vals: weeks.map(() => 7) }]}
         title={(i) => `Week of ${shortDate(weeks[i])}`}
         rows={(i) => [{ n: "Carousels", v: cnt[i].Carousel, k: sw(C.car) }, { n: "Reels", v: cnt[i].Reel, k: sw(C.reel) }, { n: "Images", v: cnt[i].Image, k: sw(C.img) }, { n: "All NT", v: cnt[i].all }]}
         aria="NT posts per week for the last 26 weeks by format, against the weekly target" />
@@ -245,13 +245,21 @@ function SeriesDots({ posts }) {
 }
 
 /* ---------------------------------------------------------------- quarter by quarter */
-function QLines({ title, keys, nt, value, fmt, note, aria }) {
-  const vals = (f) => keys.map((q) => value(nt.filter((p) => p.qkey === q && p.format === f)));
+/* the period a post or a week falls in, on the Over time section's scale */
+const keyOf = (date, per) => (per === "year" ? date.slice(0, 4) : per === "month" ? date.slice(0, 7) : `${date.slice(0, 4)}-${Math.floor((+date.slice(5, 7) - 1) / 3) + 1}`);
+const labOf = (key, per) => (per === "year" ? key : per === "month" ? mlab(key) : qlab(key));
+/* the pivot to hook-led carousels on each scale (none between years) */
+const PIVOT_AT = { quarter: PIVOT, month: "2026-07", year: null };
+/* where each chart starts on each scale: follows exist from 2025, engagements and reach from Q3 2024 */
+const FROM = { follows: { year: "2025", quarter: "2025-1", month: "2025-01" }, eng: { year: "2024", quarter: "2024-3", month: "2024-07" }, growth: { year: "2022", quarter: "2024-1", month: "2025-01" } };
+
+function PLines({ title, keys, per, nt, value, fmt, note, aria }) {
+  const vals = (f) => keys.map((x) => value(nt.filter((p) => keyOf(p.date, per) === x && p.format === f)));
   const reel = vals("Reel"), car = vals("Carousel");
   const all = [...reel, ...car].filter((v) => v != null);
   const { ymax, ticks } = ax(Math.max(...all));
-  const piv = keys.indexOf(PIVOT);
-  const labels = keys.map((q, i) => qlab(q) + (i === keys.length - 1 ? "*" : ""));
+  const piv = PIVOT_AT[per] ? keys.indexOf(PIVOT_AT[per]) : -1;
+  const labels = keys.map((x, i) => labOf(x, per) + (i === keys.length - 1 ? "*" : ""));
   return (
     <Card title={title}>
       <LineChart n={keys.length} ymax={ymax} yticks={ticks} yfmt={fmt} xticks={ticksFor(labels)} marks={piv > 0 ? [piv - 0.5] : []}
@@ -263,38 +271,48 @@ function QLines({ title, keys, nt, value, fmt, note, aria }) {
   );
 }
 
-function Quarters({ posts, yearly }) {
+function OverTime({ posts, followers, yearly, per }) {
   const nt = posts.filter((p) => p.category === "NT" && (p.format === "Reel" || p.format === "Carousel"));
-  const keysFrom = (from) => [...new Set(nt.map((p) => p.qkey))].filter((q) => q >= from).sort();
-  const fk = keysFrom("2025-1"), ek = keysFrom("2024-3");
-  const fol = fk.map((q) => ({ r: sum(nt.filter((p) => p.qkey === q && p.format === "Reel").map((p) => p.follows)), c: sum(nt.filter((p) => p.qkey === q && p.format === "Carousel").map((p) => p.follows)) }));
-  const flab = fk.map((q, i) => qlab(q) + (i === fk.length - 1 ? "*" : ""));
+  const keysFrom = (from) => [...new Set(nt.map((p) => keyOf(p.date, per)))].filter((x) => x >= from).sort();
+  const fk = keysFrom(FROM.follows[per]), ek = keysFrom(FROM.eng[per]);
+  const fol = fk.map((x) => {
+    const of = (f) => sum(nt.filter((p) => keyOf(p.date, per) === x && p.format === f).map((p) => p.follows));
+    return { r: of("Reel"), c: of("Carousel") };
+  });
+  const flab = fk.map((x, i) => labOf(x, per) + (i === fk.length - 1 ? "*" : ""));
   const { ymax, ticks } = ax(Math.max(...fol.map((f) => f.r + f.c)));
   const per1k = (v) => { const w = v.filter((p) => p.follows != null && p.reach); return w.length ? (sum(w.map((p) => p.follows)) / sum(w.map((p) => p.reach))) * 1000 : null; };
-  const yr = yearly.filter((r) => r.year >= 2022);
-  const ya = ax(Math.max(...yr.map((r) => r.growth)));
-  const lastYr = yr[yr.length - 1];
+  // the account's net growth: the weekly change in followers, added up by period
+  const g = {};
+  if (per === "year") yearly.forEach((r) => { g[String(r.year)] = r.growth; });   // year end to year end, exactly
+  else followers.forEach((f) => { if (f.growth != null) { const x = keyOf(f.week, per); g[x] = (g[x] || 0) + f.growth; } });
+  const gk = Object.keys(g).filter((x) => x >= FROM.growth[per]).sort();
+  const gv = gk.map((x) => g[x]);
+  const glab = gk.map((x, i) => labOf(x, per) + (i === gk.length - 1 ? "*" : ""));
+  const ga = ax(Math.max(...gv));
+  const gneg = Math.min(0, ...gv) < 0 ? niceAxis(-Math.min(...gv) * 1.08, 1).ymax : 0;
+  const scale = { year: "year", quarter: "quarter", month: "month" }[per];
   return (
     <>
-      <Card title="Follows from NT posts">
-        <BarChart overlay gw={0.5} ymax={ymax} yticks={ticks} yfmt={k} cats={flab}
+      <Card title={`Follows from NT posts by ${scale}`}>
+        <BarChart overlay gw={0.5} ymax={ymax} yticks={ticks} yfmt={k} cats={flab} xlab={ticksFor(flab)}
           series={[{ name: "Carousels", color: C.car, vals: fol.map((f) => f.r + f.c) }, { name: "Reels", color: C.reel, vals: fol.map((f) => f.r) }]}
           title={(i) => flab[i]} rows={(i) => [{ n: "Carousels", v: k(fol[i].c), k: sw(C.car) }, { n: "Reels", v: k(fol[i].r), k: sw(C.reel) }, { n: "All NT", v: k(fol[i].r + fol[i].c) }]}
-          aria="Follows from NT posts each quarter, reels and carousels stacked" />
+          aria={`Follows from NT posts each ${scale}, reels and carousels stacked`} />
         <Note>Lifetime follows per post, from Instagram's export matched to Emplifi's labels. Instagram's export has follows from 2025.</Note>
       </Card>
-      <QLines title="Follows per 1,000 accounts reached, NT posts" keys={fk} nt={nt} value={per1k} fmt={(v) => (v == null ? "-" : v.toFixed(1))}
-        aria="Follows per 1,000 accounts reached, reels and carousels, each quarter" />
-      <QLines title="Median engagements per NT post" keys={ek} nt={nt} value={(v) => median(v.map((p) => p.engagements))} fmt={k}
-        note="Engagements are likes, comments, shares and saves." aria="Median engagements per NT post, reels and carousels, each quarter" />
-      <QLines title="Median reach per NT post" keys={ek} nt={nt} value={(v) => median(v.map((p) => p.reach))} fmt={k}
-        aria="Median accounts reached per NT post, reels and carousels, each quarter" />
-      <Card title="Net follower growth by year">
-        <BarChart gw={0.5} ymax={ya.ymax} yticks={ya.ticks} yfmt={k} cats={yr.map((r) => String(r.year) + (r.partial ? "*" : ""))}
-          series={[{ name: "Earlier years", color: "#f4c9a8", vals: yr.map((r) => (r === lastYr ? null : r.growth)) }, { name: `${lastYr.year} to ${shortDate(lastYr.through)}`, color: C.car, vals: yr.map((r) => (r === lastYr ? r.growth : null)) }]}
-          title={(i) => String(yr[i].year)} rows={(i) => [{ n: "Net new followers", v: signed(yr[i].growth) }]}
-          aria="Net change in @avant.arte followers each year" />
-        <Note>Emplifi's follower count, as reported. The strategy deck's 2026 figure adds back about 20k accounts Instagram removed in May's bot clean-up.</Note>
+      <PLines title="Follows per 1,000 accounts reached, NT posts" keys={fk} per={per} nt={nt} value={per1k} fmt={(v) => (v == null ? "-" : v.toFixed(1))}
+        aria={`Follows per 1,000 accounts reached, reels and carousels, each ${scale}`} />
+      <PLines title="Median engagements per NT post" keys={ek} per={per} nt={nt} value={(v) => median(v.map((p) => p.engagements))} fmt={k}
+        note="Engagements are likes, comments, shares and saves." aria={`Median engagements per NT post, reels and carousels, each ${scale}`} />
+      <PLines title="Median reach per NT post" keys={ek} per={per} nt={nt} value={(v) => median(v.map((p) => p.reach))} fmt={k}
+        aria={`Median accounts reached per NT post, reels and carousels, each ${scale}`} />
+      <Card title={`Net follower growth by ${scale}`}>
+        <BarChart gw={0.5} ymax={ga.ymax} yticks={gneg ? [...ga.ticks] : ga.ticks} yfmt={k} cats={glab} xlab={ticksFor(glab)}
+          series={[{ name: "Earlier", color: "#f4c9a8", vals: gv.map((v, i) => (i === gv.length - 1 || v < 0 ? null : v)) }, { name: "Latest, so far", color: C.car, vals: gv.map((v, i) => (i === gv.length - 1 && v >= 0 ? v : null)) }]}
+          title={(i) => glab[i]} rows={(i) => [{ n: "Net new followers", v: signed(gv[i]) }]}
+          aria={`Net change in @avant.arte followers each ${scale}`} />
+        <Note>Emplifi's follower count, as reported.{gv.some((v) => v < 0) ? " Periods that lost followers are left blank here." : ""} The strategy deck's 2026 figure adds back about 20k accounts Instagram removed in May's bot clean-up.</Note>
       </Card>
     </>
   );
@@ -455,6 +473,7 @@ export default function Social({ onMenu }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => { fetch("/api/social").then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then(setD).catch((e) => setErr(String(e.message || e))); }, []);
+  const [per, setPer] = useState("quarter");   // the Over time section's scale
   const okr = useMemo(() => (d ? okrOf(d.posts, d.asOf) : null), [d]);
   return (
     <main className="page">
@@ -475,8 +494,9 @@ export default function Social({ onMenu }) {
             <div className="grid2">
               <Sect icon={<Target />}>OKRs · {qlab(okr.qk)} against the {TARGETS.quarter} targets</Sect>
               <Okrs posts={d.posts} asOf={d.asOf} okr={okr} />
-              <Sect icon={<Lines />}>Quarter by quarter, NT posts</Sect>
-              <Quarters posts={d.posts} yearly={d.yearly} />
+              <h2 className="wide sect sc-sect"><Lines /><span className="sn">Over time, NT posts</span><span style={{ flex: 1 }} />
+                <Seg big label="Time scale" value={per} onChange={setPer} options={[["month", "Monthly"], ["quarter", "Quarterly"], ["year", "Yearly"]]} /></h2>
+              <OverTime posts={d.posts} followers={d.followers} yearly={d.yearly} per={per} />
               <Sect icon={<Trend />}>Explore</Sect>
               <Explore posts={d.posts} followers={d.followers} />
               <Categories posts={d.posts} />
@@ -492,7 +512,7 @@ export default function Social({ onMenu }) {
                   <li>Follows per post come from Meta Business Suite's Instagram content export (lifetime follows), matched to Emplifi by post ID.</li>
                   <li>Engagements (likes, comments, shares, saves) and reach are Emplifi's. Views are Instagram's, or Emplifi's impressions where a post is not in Instagram's export.</li>
                   <li>Feed posts only (carousels, reels, images, collaborations). Stories count only in the campaigns table.</li>
-                  <li>The quarter's figures run from its first day to the latest export; a quarter in progress is starred. The dashed line on the quarterly charts marks the move to hook-led carousels in Q3 2026.</li>
+                  <li>Every post counts as soon as it is out: its figures keep growing for about a week, and each weekly upload replaces them with the latest. A period still in progress is starred. The dashed line on the Over time charts marks the move to hook-led carousels in Q3 2026.</li>
                   <li>Targets for {TARGETS.quarter}: {k(TARGETS.follows)} NT follows a quarter, a median of {k(TARGETS.eng)} engagements per NT post, {TARGETS.posts} NT posts a week, and at least one carousel series of {TARGETS.seriesMinPosts}+ posts at a median of {TARGETS.seriesMed.toLocaleString("en-GB")} follows.</li>
                 </ul>
               </details>

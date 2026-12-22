@@ -312,3 +312,5 @@ button.plan-r:focus-visible { outline: 2px solid var(--ind); outline-offset: 2px
 .op-tbl td.rag-up { color: var(--green); } .op-tbl td.rag-dn { color: var(--red); }
 .un-note { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--amber); }
 .un-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); flex: 0 0 6px; }
+.sect.sc-sect { margin-bottom: 2px; }
+.sect.sc-sect .seg { font-weight: 400; letter-spacing: 0; }
