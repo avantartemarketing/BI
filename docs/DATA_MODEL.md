@@ -122,6 +122,26 @@ Paid Search, Paid Social, Referral Artist, Referral Meta, Referral Other, Referr
 
 Normalisation rules:
 - **Case**: feeds spell `untracked` lowercase; the model uses `Untracked`. Normalise on ingest.
+- **No recorded visit (18 December 2026, the owner's rule)**: a draw entry, and a timed
+  launch's signup, made in no recorded visit is read as Untracked whatever channel the split
+  touch credits it with, and is then shared out with the rest of Untracked (the next rule).
+  The marker is the event's own channel, `AA_session_custom_channel_group`, reading
+  `untracked` (the event's own `utm_source` and `utm_medium` read `untracked` on exactly the
+  same rows). The feed leaves such an event untracked until the account turns up in a tracked
+  visit, then hands the event that visit's channel. On a timed launch that visit is the
+  purchase: all 1,757 signups relabelled this way had gone on to order (all time, measured 18
+  December 2026), 1,006 of them under AA Email Auto, the launch's own automated email, which
+  goes only to people who have already signed up and so cannot be where they came from; read
+  as credited, the channel a signup lost its tag on lost the order with it, and the email and
+  Direct each gained signups that always converted. Since January 2025, 86% of the signups
+  made in no recorded visit are new accounts and 6% go on to order, as paid's do (6.2%),
+  where a Direct signup (a recorded visit with no tag or referrer) converts at 25%: they look
+  like ad signups whose tracking did not fire. On draws the same relabelling is rare (295 of the 2,064 entries made in no recorded
+  visit, all time). **Purchases keep the channel the feed gives them**: a draw win is charged
+  with nobody on the site and takes its entry's channel by design (15,316 of the 15,631
+  purchases made in no recorded visit by an entrant carry their entry's channel, since 2023).
+  Applied where the events are read: `etl/aggregate_events.py entry_channel`,
+  `etl/aggregate_tl.py signup_channel`, `server/bigquery.js tlSignupProductsSql`.
 - **Untracked redistribution**: for any "adjusted" metric, redistribute the Untracked value
   pro-rata over the 14 tracked channels:
   `adjusted(c) = x(c) + untracked × x(c) / Σ tracked x`. This is applied to *actuals* before
@@ -145,13 +165,27 @@ Normalisation rules:
   purchase tag is the thing to check. The reconciliation found one such order in 14,894
   since January 2025.
 - **Direct as a source (the dashboard's Direct switch)**: Direct traffic is mostly people who
-  saw something elsewhere and typed the address, so the Overview can read it the way Untracked
-  is read: `redistribute_channel(win, "Direct")` spreads Direct's sessions, entries and units
-  over the other channels in proportion to what they did that day (the rule above with Direct
-  in Untracked's place), and the benchmark's channel split is read the same way, with the
-  panel's median Direct share of the Other group (`direct_share_norm`, the
-  cohort of the untracked norm) leaving the group and landing on every group pro rata
-  (`spread_profile`; the headline medians and K do not move). The share is the panel's own
+  saw something elsewhere and typed the address, so the Overview can share it out over the
+  other channels. From 21 December 2026 it is shared by who the people were (`share_direct`,
+  METHODOLOGY §1.3): the pulls mark each event with `account_known` (the account was made 24
+  hours or more before its first event on the launch; `accountCtes` in `server/bigquery.js`,
+  the test's answer alone and never a date or an id), `etl/aggregate_events.py` writes the
+  part of each account-based column made by new accounts to
+  `sources/across_time.new_accounts.csv` (channel x day x release), and the units feed
+  carries `units_paid_new` and `units_private_room_new` (the units on new accounts' orders).
+  `new_shares` reads each channel's new share of a window before the Untracked fold; Direct
+  and organic search (`SPREAD_SOURCES`) then leave the frame, their new part landing on every
+  channel's own new part (social times `SOCIAL_NEW_WEIGHT`) and the rest on the existing part
+  of the channels that are not paid. A column with no account behind it (the sessions) is
+  shared on the whole mix, and a feed without `account_known` falls back to
+  `redistribute_channel(win, "Direct")`, the rule before. The benchmark's channel split is
+  read the same way: the panel's median Direct share of the Other group (`direct_share_norm`,
+  the cohort of the untracked norm) and all of the search group leave, and land on the
+  basket's own groups, each weighed by its pull over the cohort's launches (`spread_landing`:
+  a group's share of what moved over its share of what the receiving channels did
+  themselves, the median, stored under `direct_norm.landing`; without it, on every group pro
+  rata as before) (`spread_profile`; the headline medians and K do not move, and a basket
+  with no paid units is given none). The share is the panel's own
   (`direct_in_group_<metric>`, written by `release_clusters.py` from the same pull as the split
   it is applied to); a panel written before those columns falls back to the share on today's
   feed over the same windows, which mixes two attributions once the feed re-attributes (on 24
@@ -543,7 +577,10 @@ split-touch campaign utm of a draw entry on the Paid Social channel and blank on
 row. It is the name of the Meta campaign and ad set the entrant clicked, the spend feed's own
 names, and lets a release that runs an ad set per line of work credit each ad set with its
 own entries ("A line's paid ROI is read by its ad sets", below). Like every cell it
-passes the address scan before it is written.
+passes the address scan before it is written. The other tags are read where a question needs
+them, in BigQuery and aggregated in the query: the Agent and the connector both query them
+(`server/agent/bigquery.js`; CONNECTOR_GUIDE 4, "Below the channel"), which is how a
+partner, one email or post or a referring site is found within a channel (30 November 2026).
 
 The account id is still personal data (pseudonymised, GDPR art. 4(5)): the file stays under
 `sources/` (gitignored), is served by no endpoint, is rebuilt from BigQuery on every pull so an
@@ -647,7 +684,10 @@ live refresh both chain it):
   artist's previous releases. Counts only, no identifier. A campaign's start is the upstream
   announcement date where the events carry one, else the first entry or purchase.
 
-Known, harmless differences between the two files: the events carry two release names the
+Known, harmless differences between the two files: from 18 December 2026 the rebuilt file
+reads a draw entry made in no recorded visit as untracked (§1.3) where the export keeps the
+channel the feed credits it with, so the entry columns differ on those channel-days (295
+entries, all time) and agree in total; the events carry two release names the
 export filters out upstream (a 2027 and a 2021 catalogue entry), and `days_until_launch` runs
 one day higher in the export on 2% of release-days (the countdown discrepancy already noted in
 §11b - the build uses the announce-based columns, which agree on all but 26 of 180,805
@@ -1822,8 +1862,9 @@ the last day is the page's.
 Channels are the six display groups (§1.3) by name, with Direct and Untracked kept apart, as
 the feed attributes them. Beside `visits`, `entries` (or `signups`) and `units` sit their
 `_spread` readings: Untracked shared over the other channels and then Direct over the rest,
-day by day, in proportion to what each did that day (`redistribute_channel`, §1.3, for every
-launch at once). That is a page's default view, so a channel's figure read from the `_spread`
+day by day (`redistribute_channel`, §1.3, for every launch at once; from 21 December 2026
+Direct by who the people were, and organic search with it on a draw launch, where it then
+reads zero: `spread_accounts`). That is a page's default view, so a channel's figure read from the `_spread`
 columns is the one its page shows with Direct spread, and the plain columns with Direct added
 to Other are the page's with Direct as a channel. A timed launch's page keeps Untracked apart
 and spreads Direct alone (TL_SPEC §3b), and so does its table. Checked on 27 November 2026
@@ -2998,6 +3039,16 @@ Model bugs found in the sheet (the rebuild should implement the *intent*):
     for 29 releases. The ETL treats an announce on or after its own close as absent (§1.5).
     Fix upstream: clear or correct the field on those records, and have the report's clock
     ignore an announcement date later than the launch date.
+25. Email link checks are counted as visits. An email security service opens each link of a
+    partner's email as it lands, from a new device each time: a burst of one-page sessions on
+    one link within minutes, nobody signed in, the tags often scrambled letter for letter
+    (`EMAIL_CAMPAIGN` arrives as `FZBVY_DBZCBVTA`). Harland Miller · Multiple · 2026 Q4:
+    240 such sessions in 27 minutes on 27 November 2026 from the Design Museum's email
+    (source `guf effvta zhffhz`), 240 of that day's 254 Other visits, and 52 in five minutes
+    from (RED)'s of 23 November. The session export counts them, so a launch's Other visits
+    and its Other conversion rates carry them (checked 30 November 2026). Fix upstream: drop
+    sessions whose tags arrive scrambled, or bursts of single-page sessions on one link,
+    before the channel tables are built.
 
 ---
 

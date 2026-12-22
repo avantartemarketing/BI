@@ -33,6 +33,7 @@ import pandas as pd
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "etl"))
+import aggregate_tl  # noqa: E402
 import tl  # noqa: E402
 
 SET_ASIDE = ("Danielle Mckinney · Sandman · 2025 Q1", "Parra · Multiple · 2025 Q3")
@@ -41,7 +42,7 @@ BETAS = ((0.0, (1, 1)), (0.2, (0.5, 2.0)), (0.5, (0.25, 4.0)), (1.0, (0.1, 10.0)
 GROUPS = tl.GROUPS
 G2 = GROUPS + ["untracked"]
 COLS = ["event_timestamp", "event_name", "simple_release_name", "aa_subscription_type", "converted_signup",
-        "order_pieces", "purchase_with_signup", "cancelled_order", "AA_session_custom_channel_group_split_touch"]
+        "order_pieces", "purchase_with_signup", "cancelled_order", aggregate_tl.CH, aggregate_tl.OWN_CH]
 
 
 def flag(s):
@@ -56,7 +57,8 @@ def med(frame, col):
 def launches(panel):
     ev = pd.read_csv(ROOT / "sources" / "tl_events.csv", usecols=COLS, low_memory=False)
     ev["ts"] = pd.to_datetime(ev["event_timestamp"], utc=True, errors="coerce")
-    ev["group"] = ev["AA_session_custom_channel_group_split_touch"].fillna("Untracked").map(tl.GROUP_OF).fillna("untracked")
+    # a signup made in no recorded visit is untracked, as the pages read it (aggregate_tl.signup_channel)
+    ev["group"] = aggregate_tl.signup_channel(ev, aggregate_tl.channel(ev[aggregate_tl.CH])).map(tl.GROUP_OF).fillna("untracked")
     ev["conv"], ev["with_su"], ev["cancelled"] = flag(ev["converted_signup"]), flag(ev["purchase_with_signup"]), flag(ev["cancelled_order"])
     ev["pieces"] = pd.to_numeric(ev["order_pieces"], errors="coerce").fillna(0.0)
     ev["ptype"] = np.where(ev["aa_subscription_type"].astype(str).str.lower().eq("product"), "prod", "rel")

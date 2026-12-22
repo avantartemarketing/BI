@@ -392,7 +392,9 @@ big traffic spike or the day the draw opens, and the allocation day - docs §1.5
 in `data/app/release_windows.csv`, which takes the across-time curve panel from 24 campaigns
 to 96. The build reads the rebuilt file
 (`sources/across_time.rebuilt.csv`); `FUNNEL_SOURCE=export` makes it read the export
-instead. A missing or stale rebuilt file makes the build fall back to the export and say so. The aggregation peaks at about 330 MB, in line with the build;
+instead. Beside it the aggregation writes `sources/across_time.new_accounts.csv`, the part of
+each account-based column made by accounts new to the launch, which the Direct spread reads
+(docs/METHODOLOGY.md §1.3); without it Direct is shared as it was before 21 December 2026. A missing or stale rebuilt file makes the build fall back to the export and say so. The aggregation peaks at about 330 MB, in line with the build;
 `AGG_PROFILE=1` prints its memory after each stage.
 
 **Sessions through the pages.** The pull also counts, at session grain inside BigQuery, the
@@ -740,7 +742,9 @@ file true, it is the context a chat has. Five are the Agent's read-only tools, u
 `list_releases`, `get_release`, `describe_table`, `query_table`, `read_docs`. Two reach
 BigQuery: `bigquery_tables` (the tables the dashboard is built on and any table's
 columns, by name, since the service account is granted tables and cannot list the
-dataset) and `bigquery_sql` (one SELECT, through `query()` in `server/bigquery.js`).
+dataset) and `bigquery_sql` (one SELECT, through `query()` in `server/bigquery.js`). The
+dashboard's Agent has the same two, through the same guard (`server/agent/bigquery.js`), and
+reads sections 3 to 8 of the guide in its prompt, so a change there reaches both.
 
 **The one write.** `set_works` ticks or unticks works of a limited edition release, as the
 tick on the Target setting tab's works grid does: a work left out stays on the grid and counts
@@ -1076,6 +1080,44 @@ the button's reply rather than holding the post back.
 looks nobody up); the post is recorded on the entry as `lastEconomicsAt` and `lastEconomicsBy`,
 apart from the sell-through posts.
 
+### The pre-announcement check
+
+Two days before a launch is announced, the service does two things by itself (`server/prelaunch.js`,
+asked for on 21 December 2026). If the release has no Slack channel, it works one out and saves it,
+as if typed on the Target setting tab. Then it posts what Airtable holds for the launch's deal to
+that channel - per work the price, Avant Arte's and the artist's profit per unit, the profit share
+and the revenue share, a blank reading "not filled in" - and asks the project manager to confirm in
+thread or correct Airtable (`composeAirtableEconomicsBlocks`). It reads Airtable's own figures (the
+works on `inputs.json`'s `sourced` block), not the page's, so a launch nobody has set up is covered.
+
+- **When.** From two days before the announcement (the page's `windowStart`) to the announcement day,
+  a due day on a weekend moving back to the Friday; only on weekdays inside `PRELAUNCH_HOURS`
+  (default `9-17`, London). It looks every half hour. A launch whose announcement date is a stand-in
+  (Airtable has none) is left alone.
+- **The channel finder.** It lists the workspace's public channels (the Slack app needs the
+  `channels:read` scope: add it, reinstall, replace `SLACK_BOT_TOKEN`), keeps those carrying the
+  artist's name or the campaign code, and asks the model (`ANTHROPIC_API_KEY`, `PRELAUNCH_MODEL`,
+  else the Agent's) which is the launch's, with each channel's topic, purpose, size and age. The
+  model gives its best guess and says whether it is sure; any channel on that shortlist is taken
+  (the owner, 21 December 2026: "it should make its best guess"). A channel ending `-pitch` or
+  `-estate` is read as the artist's working channel. A channel shared with another company is
+  never offered. Without the key, the guess is the shortest channel carrying the artist's whole name.
+- **A guess is said.** When the model was not sure, the figures still go, and one line to
+  `SLACK_ALERT_CHANNEL` says which channel they went to and why, so a wrong one is caught and
+  changed on the tab.
+- **When no channel has anything to do with the artist,** nothing is posted: one line goes to
+  `SLACK_ALERT_CHANNEL` naming the launch. Set the channel on the tab and the figures follow on
+  the next look.
+- **Who is asked.** The project manager typed on the tab, else Airtable's PM Slack ID; with neither
+  they are named without a mention and the alert channel is told.
+- **Once only.** What was done is kept in `PRELAUNCH_STATE_PATH` (default `prelaunch.json` beside
+  the Slack channels' document, so on the same disk), and a launch whose unit economics were
+  already sent, by this or by the tab's button, is not sent again.
+- `GET /api/prelaunch` lists the launches to come, the day each falls due and what has been done.
+  `POST /api/prelaunch/run` (admins) runs it now: `{dryRun: true}` saves and posts nothing and
+  returns what it would do, `{id}` takes one launch whether or not it is due.
+  `PRELAUNCH_CHECK=off` switches the whole thing off. `node tests/prelaunch.mjs` is the check.
+
 ## Deploying on Render
 
 The repo ships `render.yaml` - create a Blueprint service from the repo and Render will
@@ -1179,9 +1221,19 @@ questions across launches that no card shows. It reads the release snapshots (wi
 reader's Direct display, so its figures match the screen), the tables under `data/` (units
 paid by day and channel, orders by product, spend, social posts, email sends, the LE and TL
 panels, every launch day by day with the day of its campaign, the index), and the docs: `docs/AGENT_GUIDE.md` (how the dashboard is built, card by
-card) and `docs/METHODOLOGY.md` are always in front of it, the rest it reads by section. It
-cannot change anything: its seven tools (`server/agent/tools.js`) only read, and a figure
-lives only in the chat.
+card) and `docs/METHODOLOGY.md` are always in front of it, the rest it reads by section.
+Below the channel it queries BigQuery itself (since 30 November 2026): the connector's two
+tools, `bigquery_tables` and `bigquery_sql`, through the same guard
+(`server/agent/bigquery.js`: one SELECT, no column that names a person, no address in a
+result, counts not people), with the connector's guide to the event data, sections 3 to 8 of
+`docs/CONNECTOR_GUIDE.md`, in its prompt. That is how it finds a partner, one email or post or
+a referring site within a channel: the owner had asked it whether partners brought traffic to
+a launch and it could not see past the channel. `AGENT_SQL=off` takes BigQuery away again;
+`AGENT_SQL_MAX_GB` (default 10), `AGENT_SQL_WAIT_S` (60) and `AGENT_SQL_CONCURRENCY` (3) are
+its limits, and its results are smaller than the connector's (100 rows by default, 500 at
+most). The log line of a question adds the queries and the gigabytes they read.
+It cannot change anything: its seven tools (`server/agent/tools.js`) and the two that reach
+BigQuery only read, and a figure lives only in the chat.
 
 **What an answer can carry.** The chat is a column for reading, about ninety characters a
 line (680px, 15px text), as a chat with Claude reads; the owner asked for the narrower
@@ -1249,8 +1301,11 @@ hard it thinks, `AGENT_HOURLY_LIMIT` (default 60 questions per person per hour).
 the tool definitions sit behind a prompt-cache breakpoint, so the follow-up calls in one
 question read them from the cache. Logs carry the release id, the steps, the tokens and the
 time, never the questions or the answers. Without the key the Agent says it is not
-configured. `node tests/agent_tools.mjs` checks the tools on the committed data. The log also
-names a skill when one was switched on (`skill=diagnose`).
+configured. `node tests/agent_tools.mjs` checks the tools on the committed data;
+`node tests/agent_bigquery.mjs` runs a question end to end through BigQuery's guard, with
+stand-ins for the model and BigQuery. The log also names a skill when one was switched on
+(`skill=diagnose`), and the queries and the gigabytes they read when there were any
+(`sql=2 gb=2.84`).
 Suggested actions are not on the page yet (behind a
 `betaActions` flag until the agent that recommends them is designed).
 

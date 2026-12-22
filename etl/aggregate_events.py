@@ -60,6 +60,9 @@ BROWSING = SOURCES / "le_browsing.csv"
 EVENTS = SOURCES / "le_events.csv"
 EXPORT = SOURCES / "across_time.csv"
 REBUILT = SOURCES / "across_time.rebuilt.csv"
+# the part of the rebuilt file's account-based columns made by accounts new to
+# the launch (new_account_parts), per channel x day x release
+NEW_PARTS = SOURCES / "across_time.new_accounts.csv"
 APP = pathlib.Path(os.environ.get("APP_DATA_PATH") or (ROOT / "data" / "app"))   # the build's output, relocatable
 PEOPLE = APP / "release_people.csv"
 PRODUCTS = APP / "release_products.json"
@@ -67,6 +70,9 @@ RECON = APP / "reconciliation.json"
 SINCE = os.environ.get("BQ_SINCE", "2023-01-01")
 
 CH = "AA_session_custom_channel_group_split_touch"
+# the channel of the event's own visit, beside the one the feed credits the
+# event with (CH): 'untracked' when no visit was recorded (entry_channel)
+OWN_CH = "AA_session_custom_channel_group"
 CLOCK = ["campaign_stage", "days_since_announcement", "days_until_launch",
          "pct_days_since_announcement", "pct_days_until_launch"]
 KEY = [CH, "event_date", "simple_release_name"] + CLOCK
@@ -132,8 +138,35 @@ EVENT_COLS = [CH, "event_date", "event_name", "aa_account_id", "simple_release_n
               "exclusion_reason",
               # the campaign and ad set a paid-social entry clicked through
               # from (server/bigquery.js EVENT_DERIVED); absent on an older file
-              "paid_campaign"] + CLOCK + FLAGS
+              "paid_campaign", OWN_CH,
+              # whether the account already existed when the launch first
+              # reached it (server/bigquery.js accountCtes); absent on an older file
+              "account_known"] + CLOCK + FLAGS
 LABELS = [CH, "simple_release_name", "campaign_stage", "event_name", "exclusion_reason"]
+
+
+def entry_channel(ev: pd.DataFrame) -> pd.DataFrame:
+    """The frame with a draw entry made in no recorded visit read as
+    untracked, whatever channel the feed credits it with, and the visit's own
+    channel dropped: the timed launches' rule for a signup
+    (etl/aggregate_tl.py signup_channel, docs/METHODOLOGY.md 1.3, 18 December
+    2026) on the draws, whose feed credits an event the same way. Such an
+    entry then goes where every untracked row goes, shared out over the
+    tracked channels by the build. Few entries are touched (295 of the 2,064
+    made in no recorded visit carried another channel on 18 December 2026, all
+    time). A purchase keeps the channel the feed gives it: a win is charged
+    with nobody on the site, so its channel is the entry's by design. A frame
+    without the visit's own channel (an older file) comes back as it is."""
+    if OWN_CH not in ev.columns:
+        return ev
+    own = ev[OWN_CH].astype(object).where(ev[OWN_CH].notna(), "").astype(str).str.strip().str.lower()
+    no_visit = ev["event_name"].astype(str).eq("draw entry intent") & own.eq("untracked")
+    out = ev.drop(columns=[OWN_CH])
+    if no_visit.any():
+        ch = out[CH].astype(object)
+        ch[no_visit] = "untracked"      # the feed's own spelling; the build reads it as Untracked
+        out[CH] = ch
+    return out
 
 
 def load_events() -> pd.DataFrame:
@@ -143,15 +176,15 @@ def load_events() -> pd.DataFrame:
     # is one chunk plus what is kept. The whole frame as strings peaked over
     # 1 GB, which the 512 MB Render instance does not have.
     chunks = []
-    for chunk in pd.read_csv(EVENTS, usecols=lambda c: c in EVENT_COLS, dtype={**{c: "category" for c in LABELS}, "draw_id": str},
+    for chunk in pd.read_csv(EVENTS, usecols=lambda c: c in EVENT_COLS, dtype={**{c: "category" for c in LABELS + [OWN_CH]}, "draw_id": str},
                              chunksize=50_000, low_memory=False):
-        chunks.append(chunk[chunk["event_name"].isin(["draw entry intent", "purchase"])])
+        chunks.append(entry_channel(chunk[chunk["event_name"].isin(["draw entry intent", "purchase"])]))
     ev = pd.concat(chunks, ignore_index=True)
     del chunks
     for c in LABELS:
         ev[c] = ev[c].astype(str).where(ev[c].notna(), None).astype("category")
     ev["event_date"] = pd.to_datetime(ev["event_date"])
-    for c in FLAGS:
+    for c in FLAGS + [c for c in ["account_known"] if c in ev.columns]:
         ev[c] = flag(ev[c])
     # the launch day, the draw's day (conversion_parts): a timestamp in the
     # feed (17:00 UTC on the day), read as the day
@@ -326,7 +359,61 @@ def conversion_rows(de: pd.DataFrame, pu: pd.DataFrame, as_of: pd.Timestamp | No
                        Conv_Units_Pending_Draw=rows["pend_draw"] * w)
 
 
+GROUP3 = [CH, "event_date", "simple_release_name"]
+# the columns the build shares out by account (etl/build.py share_direct):
+# every one it reads that counts people, their entries or what they bought
+NEW_MEASURES = ["Draw_Entries", "Preorder_App", "Collectors_Eligible_Entries", "Draw_Entries_Eligible_Units",
+                "Draw_Entries_Total_Units_No_Conv", "Total_Product_Units", "Product_Units_Private_Room"] + CONV_COLUMNS
+
+
+def new_account_parts(de: pd.DataFrame, pu: pd.DataFrame, conv: pd.DataFrame | None) -> pd.DataFrame | None:
+    """The part of NEW_MEASURES made by accounts new to the launch, per channel
+    x day x release: the same counts the rebuilt file carries, over the rows
+    whose account did not exist a day before the launch first reached it
+    (the feed's account_known, server/bigquery.js accountCtes). The build's
+    Direct spread reads it beside the rebuilt file: what Direct and search
+    brought from new accounts is shared on each channel's new accounts, and
+    what they brought from accounts that already existed never goes to paid
+    (docs/METHODOLOGY.md 1.3, 21 December 2026). `conv` is conversion_rows'
+    frame, each row on its entry's index; `pu` carries its route. Rows with
+    nothing new are left out. None when the feed does not carry the test (an
+    older file): the build then shares Direct as it did before."""
+    if "account_known" not in de.columns or "account_known" not in pu.columns:
+        return None
+    nd, npu = de[~de["account_known"]], pu[~pu["account_known"]]
+    E, W, P, C = nd["draw_entry_eligible"], nd["winner"], nd["pre_order"], nd["draw_with_purchase"]
+    parts = [
+        people(nd, "Draw_Entries"), people(nd[P], "Preorder_App"), people(nd[E], "Collectors_Eligible_Entries"),
+        units(nd[E], "units_once", "Draw_Entries_Eligible_Units"), units(nd[E & ~W & ~C], "units_once", "Draw_Entries_Total_Units_No_Conv"),
+        units(npu, "order_pieces", "Total_Product_Units"),
+        units(npu[npu["route"] == "Private_Room"], "order_pieces", "Product_Units_Private_Room"),
+    ]
+    if conv is not None and len(conv):
+        fresh = conv[~de.loc[conv.index, "account_known"].to_numpy(dtype=bool)]
+        parts += [units(fresh, c, c) for c in CONV_COLUMNS]
+    frames = []
+    for f in parts:
+        f = f.drop(columns=[c for c in CLOCK if c in f.columns])
+        for c in [CH, "simple_release_name"]:
+            f[c] = f[c].astype(str).where(f[c].notna(), None)
+        frames.append(f)
+    stack = pd.concat(frames, ignore_index=True, sort=False)
+    for c in NEW_MEASURES:
+        stack[c] = (stack[c] if c in stack.columns else pd.Series(0.0, index=stack.index)).fillna(0).astype("float64")
+    out = stack.groupby(GROUP3, dropna=False, observed=True, sort=False)[NEW_MEASURES].sum().reset_index()
+    out = out[out[NEW_MEASURES].abs().sum(axis=1) > 0]
+    return out.sort_values(["event_date", CH, "simple_release_name"], kind="stable").reset_index(drop=True)
+
+
 def rebuild(browsing: pd.DataFrame, ev: pd.DataFrame) -> pd.DataFrame:
+    """The export rebuilt from the event-level feeds (rebuild_with_new's first)."""
+    return rebuild_with_new(browsing, ev)[0]
+
+
+def rebuild_with_new(browsing: pd.DataFrame, ev: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """The rebuilt export, and beside it the part of its account-based columns
+    made by accounts new to the launch (new_account_parts; None when the feed
+    does not say which accounts those are)."""
     ev = ev[ev["event_date"] >= pd.Timestamp(SINCE)]
     de = ev[ev["event_name"] == "draw entry intent"]
     pu = ev[ev["event_name"] == "purchase"].copy()
@@ -339,13 +426,18 @@ def rebuild(browsing: pd.DataFrame, ev: pd.DataFrame) -> pd.DataFrame:
         units(de, "units_once", "Draw_Entries_Total_Units"), units(de[E], "units_once", "Draw_Entries_Eligible_Units"),
         units(de[E & ~W & ~C], "units_once", "Draw_Entries_Total_Units_No_Conv"),
         units(pu, "order_pieces", "Total_Product_Units"), people(pu, "Unique_Customers"),
-    ] + conversion_parts(de, pu, as_of=ev["event_date"].max())
+    ]
+    # the CONV_COLUMNS by KEY: conversion_parts, with the rows kept for the new accounts' part
+    conv = conversion_rows(de, pu, as_of=ev["event_date"].max())
+    parts += [] if conv is None else [units(conv, c, c) for c in CONV_COLUMNS]
     pu["route"] = "Other"
     for col, route in reversed(ROUTES):          # earlier in ROUTES wins, so assign last
         pu.loc[pu[col], "route"] = route
     for route, ccol in CUSTOMER_COL.items():
         sub = pu[pu["route"] == route]
         parts += [units(sub, "order_pieces", f"Product_Units_{route}"), people(sub, ccol)]
+    new = new_account_parts(de, pu, conv)
+    del conv
     # One frame of partial rows - the browsing counts and each conversion
     # aggregate carry their own metric column and zeros elsewhere - summed in a
     # single grouped pass on categorical keys. No merge on string keys, no
@@ -370,10 +462,7 @@ def rebuild(browsing: pd.DataFrame, ev: pd.DataFrame) -> pd.DataFrame:
     out[ints] = out[ints].round().astype("int32")
     for c in [CH, "simple_release_name", "campaign_stage"]:
         out[c] = out[c].astype(object)
-    return out[EXPORT_COLUMNS + CONV_COLUMNS].sort_values(["event_date", CH, "simple_release_name"], kind="stable")
-
-
-GROUP3 = [CH, "event_date", "simple_release_name"]
+    return out[EXPORT_COLUMNS + CONV_COLUMNS].sort_values(["event_date", CH, "simple_release_name"], kind="stable"), new
 
 
 def grouped(frame: pd.DataFrame) -> pd.DataFrame:
@@ -876,7 +965,7 @@ def main() -> int:
     rss("browsing loaded")
     ev = load_events()
     rss("events loaded")
-    rebuilt = rebuild(browsing, ev)
+    rebuilt, new = rebuild_with_new(browsing, ev)
     del browsing
     rss("rebuilt")
     as_of = rebuilt["event_date"].max()
@@ -889,6 +978,15 @@ def main() -> int:
     rss("clock filled")
     tmp = REBUILT.with_suffix(".tmp"); rebuilt.to_csv(tmp, index=False, date_format="%d/%m/%Y"); tmp.replace(REBUILT)
     note = f"rebuilt {len(rebuilt)} channel-day rows -> {REBUILT.name} (campaign clock: {n_up} releases upstream, {n_inf} inferred)"
+    # the new accounts' part rides beside it, from the same run; a feed that
+    # does not say which accounts are new leaves none, so the build never
+    # pairs this run's rows with an earlier run's accounts
+    if new is not None:
+        tmp = NEW_PARTS.with_suffix(".tmp"); new.to_csv(tmp, index=False, date_format="%d/%m/%Y"); tmp.replace(NEW_PARTS)
+        note += f"; new accounts' part on {len(new)} channel-days -> {NEW_PARTS.name}"
+    elif NEW_PARTS.exists():
+        NEW_PARTS.unlink()
+    del new
     rss("written")
     b = grouped(rebuilt)
     del rebuilt

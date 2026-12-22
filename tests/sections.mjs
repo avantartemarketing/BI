@@ -15,6 +15,9 @@ assert.strictEqual(sectionOf({ type: "LE", status: "live", day: 0, of: 28, windo
 assert.strictEqual(sectionOf({ type: "LE", status: "live", day: 7, of: 28, windowEnd: "2026-10-29" }, asOf), "live");
 // a timed launch taking signups (its announce has passed): in flight
 assert.strictEqual(sectionOf({ type: "TL", status: "live", tlState: "signups", day: 16, of: 30, windowEnd: "2026-10-15" }, asOf), "live");
+// a timed launch settling after its window shut: closed, though the build says live
+assert.strictEqual(sectionOf({ type: "TL", status: "live", tlState: "settling", day: 23, of: 23, windowEnd: "2026-10-06" }, asOf), "closed");
+assert.strictEqual(sectionOf({ type: "TL", status: "live", tlState: "window", day: 22, of: 23, windowEnd: "2026-10-09" }, asOf), "live");
 // the build's other statuses stand
 assert.strictEqual(sectionOf({ status: "upcoming", windowEnd: "2026-12-01", of: 30 }, asOf), "upcoming");
 assert.strictEqual(sectionOf({ status: "closed", windowEnd: "2026-09-01", of: 30 }, asOf), "closed");

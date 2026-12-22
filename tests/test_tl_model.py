@@ -394,6 +394,18 @@ prods = tl._sales_products(o["live"], [{"name": "Red", "airtable_id": "1", "unit
                                          {"name": "Green", "airtable_id": "3", "units_target": 50.0, "edition": 50.0, "excluded": False, "framing_available": False, "frame_conversion": None}], 450.0)
 by = {r["name"]: r for r in prods}
 check(by["Blue"]["units"] == 22 and by["Blue"]["awaiting"] == 2 and by["Blue"]["target"] == 300 and by["Red"]["units"] == 10 and by["Green"]["units"] == 0, "one row per work, matched to Airtable's by name, a work with no line yet at zero")
+# four works under two names (Marina Abramovic's Energy Hats): the orders pull
+# names each title with its work code, Airtable tells them apart by SKU and page
+hats = [{"name": "Energy Hat (Eyes Closed)", "airtable_id": "3320", "sku": "ABRA1-HATY2-TL", "page_path": "energy-hat-eyes-closed-yellow", "edition": 400.0, "units_target": 400.0, "excluded": False},
+        {"name": "Energy Hat (Eyes Closed)", "airtable_id": "3319", "sku": "ABRA1-HATR2-TL", "page_path": "energy-hat-eyes-closed-red", "edition": 400.0, "units_target": 400.0, "excluded": False},
+        {"name": "Energy Hat (Eyes Open)", "airtable_id": "3239", "sku": "ABRA1-HATY1-TL", "page_path": "energy-hat-eyes-open-yellow", "edition": 400.0, "units_target": 400.0, "excluded": False},
+        {"name": "Energy Hat (Eyes Open)", "airtable_id": "2943", "sku": "ABRA1-HATR1-TL", "page_path": "energy-hat-eyes-open-red", "edition": 400.0, "units_target": 400.0, "excluded": False}]
+hat_live = pd.DataFrame([{"product_title": t, "units": u, "orders": u, "status": "paid"} for t, u in
+                         (("Energy Hat (Eyes Open) (ABRA1-HATR1)", 168.0), ("Energy Hat (Eyes Closed) (ABRA1-HATR2)", 109.0), ("Energy Hat (Eyes Closed) (ABRA1-HATY2)", 91.0))])
+hat_rows = {r["airtable_id"]: r for r in tl._sales_products(hat_live, hats, 1600.0)}
+check(len(hat_rows) == 4 and hat_rows["2943"]["units"] == 168 and hat_rows["3320"]["units"] == 91 and hat_rows["3239"]["units"] == 0
+      and hat_rows["2943"]["name"] == "Energy Hat (Eyes Open, Red)" and hat_rows["3320"]["name"] == "Energy Hat (Eyes Closed, Yellow)",
+      f"works sharing a name are matched by their SKU and named apart, one row each ({[(r['name'], r['units']) for r in hat_rows.values()]})")
 check(close(tl._plan_frame_rate([{"name": "Red", "units_target": 100.0, "edition": 150.0, "excluded": False, "framing_available": True, "frame_conversion": 0.4},
                                  {"name": "Blue", "units_target": 300.0, "edition": 300.0, "excluded": False, "framing_available": True, "frame_conversion": 0.2},
                                  {"name": "Green", "units_target": 50.0, "excluded": False, "framing_available": False, "frame_conversion": None}]), (100 * 0.4 + 300 * 0.2) / 400),

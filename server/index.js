@@ -171,7 +171,8 @@ const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).ca
 
 // ---- the Agent (server/agent/, web/src/Agent.jsx): questions about the
 // data, answered through the Claude API with read-only tools over the
-// snapshots, the tables and the docs. It cannot change the dashboard.
+// snapshots, the tables, the docs and the event-level data in BigQuery
+// (aggregates only, through the connector's guard). It cannot change the dashboard.
 require("./agent").install(app, {
   ROOT, DATA, SOURCES: process.env.SOURCES_PATH, readSnapshot,
   sessionEmail: (req) => { const s = auth.sessionFrom(req); return s && s.email; },
@@ -973,6 +974,21 @@ app.post("/api/releases/:id/slack-economics", route(async (req, res) => {
     res.status(502).json({ error: String(e.message || e) });
   }
 }));
+/* The pre-announcement check (server/prelaunch.js): two days before a
+ * launch is announced its Slack channel is worked out if nobody set one and
+ * Airtable's deal is posted there for the project manager to confirm. GET
+ * lists the launches to come and what has been done; POST runs it now, for
+ * an admin: {dryRun: true} posts and saves nothing and returns what it
+ * would do, {id} takes one launch whether or not it is due yet. */
+const prelaunch = require("./prelaunch");
+app.get("/api/prelaunch", route(async (_req, res) => res.json(prelaunch.status())));
+app.post("/api/prelaunch/run", route(async (req, res) => {
+  if (!adminSession(req, res)) return;
+  const body = req.body || {};
+  const id = body.id ? String(body.id).replace(/[^a-z0-9_]/g, "") : null;
+  res.json(await prelaunch.run({ dryRun: !!body.dryRun, force: true, id }));
+}));
+
 /* The card to Slack, as a Block Kit message composed from the snapshot on
  * disk by the card's own rules (server/slack.js). The body says which
  * horizon the page is on ({horizon: "today" | "close"}) and whether its
@@ -1029,4 +1045,5 @@ app.listen(port, () => {
       .catch((e) => console.error(`upcoming pages: ${String((e && e.message) || e).slice(0, 300)}`));
   }
   sheets.startScheduler();
+  prelaunch.start();
 });

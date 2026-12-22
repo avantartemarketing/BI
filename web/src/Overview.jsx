@@ -27,6 +27,10 @@ import AdsetEntries from "./modules/AdsetEntries.jsx";
 import ChannelsVsTargets from "./modules/ChannelsVsTargets.jsx";
 import Waterfall from "./modules/Waterfall.jsx";
 import PaidRoi from "./modules/PaidRoi.jsx";
+import PaidDaily from "./modules/PaidDaily.jsx";
+import PrelaunchRoi from "./modules/PrelaunchRoi.jsx";
+import OverallPaidRoi from "./modules/OverallPaidRoi.jsx";
+import TLSignupConversion from "./modules/TLSignupConversion.jsx";
 import SellThroughClose from "./modules/SellThroughClose.jsx";
 import SellThrough from "./modules/SellThrough.jsx";
 import SellThroughTable from "./modules/SellThroughTable.jsx";
@@ -98,6 +102,7 @@ export default function Overview({ snap, base, actions, vs, horizon, onSetup, on
         {isTL && !preWindow && snap.sales && <TLSignupsOutcome snap={snap} vs={vs} />}
         <Sect icon={<Filter />}>{planStart ? "The plan by channel" : "Channels and funnel"}</Sect>
         <ChannelsVsTargets snap={snap} vs={vs} horizon={planStart ? "close" : horizon} />
+        {isTL && !preWindow && <TLSignupConversion snap={snap} vs={vs} horizon={horizon} />}
         {!planStart && <FunnelTable snap={snap} vs={vs} />}
         {targeted && vs && !planStart && <Waterfall snap={snap} vs={vs} horizon={horizon} />}
         {snap.email && <EmailFunnel snap={snap} vs={vs} />}
@@ -106,6 +111,7 @@ export default function Overview({ snap, base, actions, vs, horizon, onSetup, on
             <Sect icon={<Euro />}>{paidHead(l.name, (l.snap.line || {}).adsets || l.adsets)}</Sect>
             <PaidRoi snap={l.snap} horizon={horizon} />
             <SpendLevels snap={l.snap} />
+            <PaidDaily snap={l.snap} />
             {l.snap.paid.adsetEntries && <AdsetEntries snap={l.snap} />}
           </React.Fragment>
         )) : paidOn && (
@@ -113,6 +119,9 @@ export default function Overview({ snap, base, actions, vs, horizon, onSetup, on
             <Sect icon={<Euro />}>{snap.line && snap.line.name ? paidHead(snap.line.name, snap.line.adsets) : "Paid"}</Sect>
             <PaidRoi snap={snap} horizon={horizon} />
             {levelsOn && <SpendLevels snap={snap} />}
+            <PaidDaily snap={snap} />
+            {isTL && snap.paid.prelaunch && <PrelaunchRoi snap={snap} />}
+            {isTL && snap.paid.overall && <OverallPaidRoi snap={snap} />}
             {snap.paid.adsetEntries && <AdsetEntries snap={snap} />}
           </>
         )}
